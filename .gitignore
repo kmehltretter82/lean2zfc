@@ -1,0 +1,23 @@
+# Lean / Lake build artifacts
+.lake/
+build/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Generated certificates & scratch outputs
+artifacts/
+*.cert.json
+
+# OS / editor files
+.DS_Store
+*.swp
+
+# Local brainstorming / chat notes
+chat.txt
+idea2.txt
+idea3.txt
