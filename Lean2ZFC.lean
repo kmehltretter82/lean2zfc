@@ -6,6 +6,7 @@ import Lean2ZFC.PureZFC.Check
 import Lean2ZFC.PureZFC.Semantics
 import Lean2ZFC.PureZFC.Soundness
 import Lean2ZFC.PureZFC.Json
+import Lean2ZFC.PureZFC.Parse
 import Lean2ZFC.PureZFC.Builder
 import Lean2ZFC.PureZFC.Combinators
 import Lean2ZFC.PureZFC.Product

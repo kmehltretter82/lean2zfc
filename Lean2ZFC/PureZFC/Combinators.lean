@@ -100,6 +100,15 @@ def emptyUnique : Builder Proof := do
   let exProof ← emptyExists
   uniqueExistsOfExt exProof [] .bot
 
+def infinityEmptyConsequence : Builder Proof := do
+  let infinity ← ax 0 .infinity
+  exOfEx infinity [] (.ex (.conj (.mem 0 1) (.all (.neg (.mem 0 1))))) (fun h => andElimL h)
+
+def infinitySuccessorConsequence : Builder Proof := do
+  let infinity ← ax 0 .infinity
+  exOfEx infinity [] (.all (.imp (.mem 0 1)
+    (.ex (.conj (.mem 0 2) (.all (.biimp (.mem 0 1) (.disj (.mem 0 2) (.eq 0 2)))))))) (fun h => andElimR h)
+
 def pairingUniqueAt : Builder Proof := do
   let pairing ← ax 2 .pairing
   let outer ← allElim pairing 1
