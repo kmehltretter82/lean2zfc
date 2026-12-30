@@ -6,5 +6,11 @@ import Lean2ZFC.PureZFC.Check
 import Lean2ZFC.PureZFC.Semantics
 import Lean2ZFC.PureZFC.Soundness
 import Lean2ZFC.PureZFC.Json
+import Lean2ZFC.PureZFC.Builder
+import Lean2ZFC.PureZFC.Combinators
+import Lean2ZFC.PureZFC.Product
+import Lean2ZFC.PureZFC.Function
+import Lean2ZFC.PureZFC.EmptyFunction
+import Lean2ZFC.PureZFC.Stats
 import Lean2ZFC.ZLeanCore.Syntax
 import Lean2ZFC.ZLeanCore.Check
