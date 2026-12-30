@@ -1,6 +1,6 @@
 # lean2zfc
 
-> **Status:** Specification & roadmap frozen (pre-implementation). Global compiler-correctness, target-checker soundness, and correspondence theorems described below are **planned verification objectives**, not yet proved in code.
+> **Status:** Specification & roadmap frozen. **Milestone 1 implemented** (`PureZFC` checker, `ZLeanCore` v0 checker, JSON schema, unit tests); `checkZFC_sound` and `compile_sound` are still unproved. Global compiler-correctness, target-checker soundness, and correspondence theorems described below are **planned verification objectives**, not yet proved in code.
 
 **`lean2zfc`** is a planned, formally verified compiler from a positively specified dependent fragment of Lean 4 (`ZLeanCore`) into independently checkable derivations in bare first-order **ZF / ZFC** set theory (`PureZFC`, over primitive $\{\in, =\}$, with zero Grothendieck universes or inaccessible cardinals).
 
@@ -74,6 +74,14 @@ Rather than adding function symbols or description primitives to the first-order
 
 - **[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)** — Complete Frozen v0 technical specification: `PureZFC` sequent-DAG calculus, `ZLeanCore` v0 syntax/typing/conversion rules, strengthened $\exists!$ relational invariants, `ChoicePolicy`, and Guarantee C snapshot contract.
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — Staged milestones (Milestones 1–7, with dependent features split across 6a–6d), v0 showcase theorems, and mandatory negative rejection suite.
+
+## Building & Testing
+
+```bash
+lake build        # Lean 4.36.0 (see lean-toolchain); tests are `#guard`s and run during the build
+```
+
+Layout: `Lean2ZFC/PureZFC/` (syntax, axioms, certificates, `checkZFC`, JSON), `Lean2ZFC/ZLeanCore/` (v0 syntax and checker), `Lean2ZFCTests/` (positive and negative suites), `schema/` and [`docs/CERTIFICATE_SCHEMA.md`](docs/CERTIFICATE_SCHEMA.md) (frozen certificate format).
 
 ## License
 

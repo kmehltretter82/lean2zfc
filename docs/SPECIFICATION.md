@@ -204,3 +204,17 @@ theorem compile_sound (policy : ChoicePolicy)
 - **Trusted Extraction Boundary:** A small, auditable snapshotter reads the pinned `Lean.Environment` (`Lean 4.36.0`) to extract `SourceSnapshot`—recording the target declaration's exact name, universe parameters, kernel `Expr` type, and transitive referenced definitions.
 - **Verified Correspondence Checker (`checkCorrespondence`):** Validates a pure relation `Corresponds snapshot (E, Γ, Ξ, φ)` ensuring the `ZLeanCore` statement and referenced mathematical definitions match `snapshot` structurally.
 - **Statement-Preserving Replacements:** Guarantee C requires exact correspondence of the *theorem statement* (and definitions appearing in the statement), while permitting internal proof steps such as `funext` to map to `ZLeanCore.funext` (which compiles to a direct `ZF` proof of graph extensionality rather than replaying Lean's `Quot`-based proof of `funext`).
+
+---
+
+## Appendix A. Implementation Amendments (Milestone 1)
+
+Details fixed while implementing the Milestone 1 checker. They refine, and do not weaken, the frozen v0 spec.
+
+1. **Variable-context rules (`liftDepth`, `dropDepth`).** The spec's rules alone cannot instantiate a universal at depth 0, so even `∃x, x = x` is underivable. We add `liftDepth` (weaken by an unused variable) and `dropDepth` (remove an unused variable; sound because first-order domains are non-empty). Both are plain index-shift conditions on the sequent. See `docs/CERTIFICATE_SCHEMA.md`.
+2. **Equality.** Equality is axiomatized by `eqRefl` and the Leibniz schema `eqSubst`. Atoms contain variables only, so this is complete for `{∈, =}`.
+3. **Classical logic.** `exFalso` and `dne` (double-negation elimination) on top of `hyp/weaken/mp/impIntro/allIntro/allElim`. `weaken` is a checked subset relation; `mp` requires identical hypothesis lists.
+4. **Index layouts for schema instances.** Separation: `φ` in layout `z=0, B=1, A=2`, parameters `≥ 3`. Replacement: `ψ` in layout `x=0, y=1, A=2, B=3`, parameters `≥ 4`. The checker re-lays `ψ` out for the two places it occurs. Side conditions: `B` not free.
+5. **Choice.** Disjoint-family form: every `F` of pairwise disjoint, non-empty sets has a selector `C` with `∃! z (z ∈ x ∧ z ∈ C)` for each `x ∈ F`.
+6. **`ZLeanCore` proposition names.** `True/False/Not/And/Or/Imp/Iff/Forall/Exists/Eq` are spelled `top/bot/not/and/or/imp/iff/all/ex/eq` in Lean. `orElim`, `iffIntro` take implication premises (`φ→χ`, `ψ→χ`; `φ→ψ`, `ψ→φ`). `notIntro φ d` and `impIntro φ d` check `d` under the extra hypothesis `φ`. `existsElim d e` takes `e : ∀x:A, φ → ψ` with `x` not free in `ψ`.
+7. **Environment.** `CoreEnv` is an ordered list; a declaration may only refer to earlier ones, and names are unique.

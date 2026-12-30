@@ -1,0 +1,14 @@
+name = "Lean2ZFC"
+version = "0.1.0"
+description = "Verified compiler from a dependent fragment of Lean 4 into first-order ZF/ZFC certificates"
+license = "Apache-2.0"
+defaultTargets = ["Lean2ZFC", "Lean2ZFCTests"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "Lean2ZFC"
+
+[[lean_lib]]
+name = "Lean2ZFCTests"

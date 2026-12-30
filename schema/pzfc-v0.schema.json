@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lean2zfc/schema/pzfc-v0.json",
+  "title": "lean2zfc PureZFC certificate (v0)",
+  "type": "object",
+  "required": ["format", "policy", "statement", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "lean2zfc.pzfc.v0" },
+    "policy": { "enum": ["zfOnly", "zfc"] },
+    "statement": { "$ref": "#/$defs/formula" },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "idx": { "type": "integer", "minimum": 0 },
+    "formula": {
+      "oneOf": [
+        { "type": "object", "required": ["k", "i", "j"], "additionalProperties": false,
+          "properties": { "k": { "const": "mem" }, "i": { "$ref": "#/$defs/idx" }, "j": { "$ref": "#/$defs/idx" } } },
+        { "type": "object", "required": ["k", "i", "j"], "additionalProperties": false,
+          "properties": { "k": { "const": "eq" }, "i": { "$ref": "#/$defs/idx" }, "j": { "$ref": "#/$defs/idx" } } },
+        { "type": "object", "required": ["k"], "additionalProperties": false,
+          "properties": { "k": { "const": "bot" } } },
+        { "type": "object", "required": ["k", "l", "r"], "additionalProperties": false,
+          "properties": { "k": { "const": "imp" }, "l": { "$ref": "#/$defs/formula" }, "r": { "$ref": "#/$defs/formula" } } },
+        { "type": "object", "required": ["k", "body"], "additionalProperties": false,
+          "properties": { "k": { "const": "all" }, "body": { "$ref": "#/$defs/formula" } } }
+      ]
+    },
+    "sequent": {
+      "type": "object",
+      "required": ["depth", "hyps", "concl"],
+      "additionalProperties": false,
+      "properties": {
+        "depth": { "$ref": "#/$defs/idx" },
+        "hyps": { "type": "array", "items": { "$ref": "#/$defs/formula" } },
+        "concl": { "$ref": "#/$defs/formula" }
+      }
+    },
+    "axiom": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "enum": ["ext", "emptySet", "pairing", "union", "powerset", "infinity",
+                           "regularity", "choice", "separation", "replacement"] },
+        "phi": { "$ref": "#/$defs/formula" },
+        "psi": { "$ref": "#/$defs/formula" }
+      },
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": { "enum": ["hyp", "weaken", "mp", "impIntro", "exFalso", "dne", "allIntro", "allElim",
+                         "eqRefl", "eqSubst", "liftDepth", "dropDepth", "axiom"] },
+        "p": { "$ref": "#/$defs/idx" },
+        "q": { "$ref": "#/$defs/idx" },
+        "v": { "$ref": "#/$defs/idx" },
+        "i": { "$ref": "#/$defs/idx" },
+        "j": { "$ref": "#/$defs/idx" },
+        "phi": { "$ref": "#/$defs/formula" },
+        "axiom": { "$ref": "#/$defs/axiom" }
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "required": ["rule", "seq"],
+      "additionalProperties": false,
+      "properties": { "rule": { "$ref": "#/$defs/rule" }, "seq": { "$ref": "#/$defs/sequent" } }
+    }
+  }
+}
