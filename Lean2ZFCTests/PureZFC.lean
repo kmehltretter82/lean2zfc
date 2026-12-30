@@ -1,4 +1,5 @@
 import Lean2ZFC.PureZFC.Json
+import Lean2ZFC.PureZFC.Soundness
 
 /-!
 # Milestone 1 unit tests for `checkZFC`
@@ -9,6 +10,8 @@ conditions, Choice under `.zfOnly`) plus structural rejections.
 -/
 
 namespace Lean2ZFC.PureZFC.Tests
+
+universe u
 
 open Formula
 
@@ -46,6 +49,14 @@ def existsSelfCert : ZFCCert := #[
 
 #guard checkZFC .zfOnly existsSelfCert existsSelf
 #guard checkZFC .zfc existsSelfCert existsSelf
+
+theorem existsSelf_derivable : Derivable (theoryOf .zfOnly) ⟨0, [], existsSelf⟩ :=
+  checkZFC_sound .zfOnly existsSelfCert existsSelf (by decide)
+
+theorem existsSelf_semantic {M : Type u} [Nonempty M] (s : Structure M)
+    (hm : s.Models .PureZF) : ∀ ρ, s.eval existsSelf ρ := by
+  intro ρ
+  exact Derivable.sound existsSelf_derivable hm ρ (by simp)
 
 /-! ### Negative suite 1: escaped hypotheses / invalid generalization -/
 

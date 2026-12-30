@@ -23,10 +23,10 @@ inductive CheckError where
   | rootMismatch                           -- last step ≠ (0, [], stmt)
   deriving DecidableEq, Repr
 
-private def need (b : Bool) (e : CheckError) : Except CheckError Unit :=
+def need (b : Bool) (e : CheckError) : Except CheckError Unit :=
   if b then pure () else throw e
 
-private def premise (cert : ZFCCert) (k p : Nat) : Except CheckError Sequent :=
+def premise (cert : ZFCCert) (k p : Nat) : Except CheckError Sequent :=
   if p < k then
     match cert[p]? with
     | some st => pure st.seq
