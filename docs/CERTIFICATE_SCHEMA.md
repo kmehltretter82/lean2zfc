@@ -2,7 +2,8 @@
 
 Machine-readable schema: [`schema/pzfc-v0.schema.json`](../schema/pzfc-v0.schema.json).
 Lean serializer: `Lean2ZFC/PureZFC/Json.lean` (`certToJson`). The standalone validator
-`validator/zfc_check.py` (Milestone 2) must implement exactly the checking rules below.
+`validator/zfc_check.py` implements exactly the checking rules below. `Parse.lean` is a utility for
+cross-checking the same JSON against Lean; it is not part of the proved soundness boundary.
 
 ## Document
 
@@ -56,5 +57,5 @@ Schema side conditions at depth `d` (checked on De Bruijn indices):
 * `separation phi`: `phi` is `wfAt (d+3)` and index `1` (`B`) is not free in `phi`.
 * `replacement psi`: `psi` is `wfAt (d+4)` and index `3` (`B`) is not free in `psi`.
 
-Axiom formulas are fixed by `Lean2ZFC/PureZFC/Axioms.lean`; the Python validator must embed the same
-formulas (cross-checked by comparing serialized axiom certificates in Milestone 2).
+Axiom formulas are fixed by `Lean2ZFC/PureZFC/Axioms.lean`; the Python validator independently embeds
+the same formulas and cross-checks them against Lean-generated axiom certificates.
