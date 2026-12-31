@@ -44,6 +44,23 @@ The second file is the expected sentence computed from the source snapshot. Keep
 that expectation under your control when checking a certificate received from
 someone else. Without it the Python command checks the certificate's own claim.
 
+## Check the proof with Metamath
+
+The [Metamath exporter](docs/METAMATH.md) reads the same JSON certificate. It can
+produce a self-contained database with a fixed set of rules, a proof against
+the standard `set.mm` library, or both in one run. The latter adds no axioms.
+Both preserve the expanded first-order statement. The standalone proof of
+`Nat.zero_add` takes about 2.4 MB.
+
+```sh
+python3 validator/zfc2mm.py artifacts/empty.cert.json --expect-statement artifacts/empty.stmt.json --name empty --standalone artifacts/empty.mm
+metamath 'read artifacts/empty.mm' 'verify proof *' 'exit'
+```
+
+The default is ZF. A proof using Choice requires both a `zfc` certificate and
+explicit `--policy zfc`. The [guide](docs/METAMATH.md) includes the pinned library,
+the axiom audit, the ZFC example and the verification commands.
+
 ## Scope
 
 The core has `Empty`, `Unit`, `Bool`, `Nat`, simple functions, first-order logic,
@@ -141,7 +158,7 @@ Use `#zfc_certify` for Lean declarations.
 | [Compile](Lean2ZFC/Compile/) | Relational translation, unfolding, compiler, per-run proof and hand-written examples |
 | [ZF](Lean2ZFC/ZF/) and [Build](Lean2ZFC/Build/) | Set theory lemmas, proof extraction, schema replay and certificate builder |
 | [PureZFC](Lean2ZFC/PureZFC/) | Sequent kernel, soundness theorem, relational predicates and JSON |
-| [validator](validator/), [schema](schema/) | Independent checker and [certificate format](docs/CERTIFICATE_SCHEMA.md) |
+| [validator](validator/), [schema](schema/) | Independent checker, Metamath exporters and [certificate format](docs/CERTIFICATE_SCHEMA.md) |
 | [Lean2ZFCTests](Lean2ZFCTests/), [tests](tests/), [scripts](scripts/) | Lean tests, cross-checks, driver and measurement tools |
 
 ## License

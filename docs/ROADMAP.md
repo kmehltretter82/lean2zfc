@@ -145,7 +145,17 @@ Every milestone check must confirm that **all** of the following fail with the e
 
 ---
 
+## Metamath export (implemented)
+
+The [two exporters](METAMATH.md) translate the checked Layer 3 certificate.
+Standalone proofs use fixed logical and set-theoretic schemas. The library
+exporter proves the same statement against a pinned `set.mm` and audits the
+transitive dependencies. Both support ZF and opt-in ZFC. The three showcase
+theorems passed independent verification without Choice. A separate ZFC test
+exercises the Choice rule. The compressed Metamath proof for `Nat.zero_add`
+takes about 2.4 MB. Producing the input still requires the expanded v0 JSON.
+
 ## Optional Future Directions
 
 - **Certified Definitional Extensions / Formula Interning:** Add conservative defined symbols (with explicit domain guards/defaulting and proof-level definition elimination) or formula DAG interning if serialized formula sizes warrant compression.
-- **Downstream `set.mm` / `iset.mm` Emitter:** Translate typed `ZLeanCore` / Layer 2 derivations into audited Metamath `set.mm` (excluding `ax-groth`) or constructive `iset.mm` certificates, isolating Metamath variable allocation and `$d` conditions to that backend.
+- A direct Layer 2 exporter could reuse higher-level library results. A constructive `iset.mm` target would also need a suitable source calculus and translation.
