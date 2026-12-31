@@ -6,7 +6,7 @@ import Lean2ZFC.PureZFC.Cert
 Pure, total, executable checker for `ZFCCert`. `checkZFCDiag` returns a diagnostic;
 `checkZFC` is its Boolean projection.
 
-Guarantee A (`checkZFC_sound`) is a Milestone 2 objective and is **not** proved here.
+Guarantee A (`checkZFC_sound`) is proved in `Lean2ZFC/PureZFC/Sound.lean`.
 -/
 
 namespace Lean2ZFC.PureZFC
@@ -23,15 +23,20 @@ inductive CheckError where
   | rootMismatch                           -- last step ≠ (0, [], stmt)
   deriving DecidableEq, Repr
 
-private def need (b : Bool) (e : CheckError) : Except CheckError Unit :=
+/-- Fail with `e` unless `b`. -/
+def need (b : Bool) (e : CheckError) : Except CheckError Unit :=
   if b then pure () else throw e
 
-private def premise (cert : ZFCCert) (k p : Nat) : Except CheckError Sequent :=
+/-- The sequent of the earlier step `p`, as seen from step `k`. -/
+def premise (cert : ZFCCert) (k p : Nat) : Except CheckError Sequent :=
   if p < k then
     match cert[p]? with
     | some st => pure st.seq
     | none => throw (.badPremise k p)
   else throw (.badPremise k p)
+
+/-- Every formula of `l` occurs in `l'`. -/
+def subset (l l' : List Formula) : Bool := l.all (fun h => l'.contains h)
 
 def checkStep (policy : ChoicePolicy) (cert : ZFCCert) (k : Nat) (st : CertStep) :
     Except CheckError Unit := do
@@ -43,15 +48,15 @@ def checkStep (policy : ChoicePolicy) (cert : ZFCCert) (k : Nat) (st : CertStep)
     need (s.hyps == [s.concl]) (mm "hyp")
   | .weaken p =>
     let q ← premise cert k p
-    need (q.depth == s.depth && q.concl == s.concl && q.hyps.all (fun h => s.hyps.contains h))
+    need (q.depth == s.depth && q.concl == s.concl && subset q.hyps s.hyps)
       (mm "weaken")
   | .mp p r =>
     let q1 ← premise cert k p
     let q2 ← premise cert k r
     match q1.concl with
     | .imp a b =>
-      need (q1.depth == s.depth && q2.depth == s.depth && q1.hyps == s.hyps && q2.hyps == s.hyps
-        && q2.concl == a && s.concl == b) (mm "mp")
+      need (q1.depth == s.depth && q2.depth == s.depth && subset q1.hyps s.hyps
+        && subset q2.hyps s.hyps && q2.concl == a && s.concl == b) (mm "mp")
     | _ => throw (mm "mp")
   | .impIntro p φ =>
     let q ← premise cert k p
@@ -98,12 +103,17 @@ def checkStep (policy : ChoicePolicy) (cert : ZFCCert) (k : Nat) (st : CertStep)
     need (a.sideOK s.depth) (.schemaSideCondition k)
     need (s.concl == a.formula) (mm "axiom")
 
-/-- Check steps `0 … n-1` in order, reporting the earliest failure. -/
-def checkSteps (policy : ChoicePolicy) (cert : ZFCCert) : Nat → Except CheckError Unit
-  | 0 => pure ()
-  | n + 1 => do
-    checkSteps policy cert n
-    checkStep policy cert n cert[n]!
+/-- Check steps `k, k+1, …` in order (at most `fuel` many), reporting the earliest failure.
+Tail-recursive, so that large certificates do not exhaust the stack. -/
+def checkFrom (policy : ChoicePolicy) (cert : ZFCCert) : (fuel k : Nat) → Except CheckError Unit
+  | 0, _ => pure ()
+  | fuel + 1, k =>
+    match cert[k]? with
+    | none => pure ()
+    | some st =>
+      match checkStep policy cert k st with
+      | .error e => throw e
+      | .ok _ => checkFrom policy cert fuel (k + 1)
 
 def checkZFCDiag (policy : ChoicePolicy) (cert : ZFCCert) (stmt : Formula) :
     Except CheckError Unit := do
@@ -111,7 +121,7 @@ def checkZFCDiag (policy : ChoicePolicy) (cert : ZFCCert) (stmt : Formula) :
   match cert.back? with
   | none => throw .emptyCertificate
   | some last =>
-    checkSteps policy cert cert.size
+    checkFrom policy cert cert.size 0
     need (last.seq == ⟨0, [], stmt⟩) .rootMismatch
 
 def checkZFC (policy : ChoicePolicy) (cert : ZFCCert) (stmt : Formula) : Bool :=

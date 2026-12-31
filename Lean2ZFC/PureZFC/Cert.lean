@@ -29,7 +29,7 @@ and is needed to derive e.g. `∃x, x = x` (see `docs/SPECIFICATION.md`, amendme
 inductive Rule where
   | hyp                              -- (d, [φ], φ)
   | weaken (p : Nat)                 -- hyps ⊆ hyps'
-  | mp (p q : Nat)                   -- φ → ψ, φ ⊢ ψ (identical hyps)
+  | mp (p q : Nat)                   -- φ → ψ, φ ⊢ ψ (hyps of both premises ⊆ hyps)
   | impIntro (p : Nat) (φ : Formula) -- discharges every occurrence of φ
   | exFalso (p : Nat)                -- ⊥ ⊢ φ
   | dne (p : Nat)                    -- ¬¬φ ⊢ φ (classical)

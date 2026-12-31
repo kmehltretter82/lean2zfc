@@ -3,7 +3,7 @@ import Lean2ZFC.PureZFC.Json
 /-!
 # Milestone 1 unit tests for `checkZFC`
 
-All tests are `#guard`s, so `lake build` fails if any expectation breaks.
+All tests are `#guard`s, so `leap build` fails if any expectation breaks.
 Covers the mandatory negative suite items 1–3 (escaped hypotheses, invalid schema side
 conditions, Choice under `.zfOnly`) plus structural rejections.
 -/

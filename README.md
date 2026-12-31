@@ -1,35 +1,72 @@
 # lean2zfc
 
-> **Status:** Specification & roadmap frozen. **Milestone 1 implemented** (`PureZFC` checker, `ZLeanCore` v0 checker, JSON schema, unit tests); `checkZFC_sound` and `compile_sound` are still unproved. Global compiler-correctness, target-checker soundness, and correspondence theorems described below are **planned verification objectives**, not yet proved in code.
+`lean2zfc` produces first-order **ZF proof certificates** for a bounded fragment of
+Lean 4. Each certificate contains a derivation using only membership and equality
+as atomic predicates. A Lean checker and a separate standard-library Python program
+can validate it. The target calculus also supports ZFC. The source command always
+checks under `zfOnly`.
 
-**`lean2zfc`** is a planned, formally verified compiler from a positively specified dependent fragment of Lean 4 (`ZLeanCore`) into independently checkable derivations in bare first-order **ZF / ZFC** set theory (`PureZFC`, over primitive $\{\in, =\}$, with zero Grothendieck universes or inaccessible cardinals).
+**Milestones 1–3, 6a and 5 are complete.** The command accepts named theorems
+about Booleans, functions with empty domain and natural numbers, including
+`Nat.zero_add`. The latter produces 8,216 steps and 186 MB of JSON. See the
+[measurements and decision point](docs/ROADMAP.md#milestone-5-results-and-decision-point)
+before planning larger examples. The global `compile_sound` theorem remains deferred.
 
----
+## Try a named theorem
 
-## Project Goals
+Build with Leap for the pinned Lean 4.36.0 toolchain. The build runs the Lean tests.
 
-- **Explicit first-order ZF/ZFC certificates:** For each supported Lean declaration, emit a self-contained sequent-DAG proof over $\{\in, =\}$ tracking whether the Axiom of Choice was used (`ZF` vs. `ZFC`).
-- **Lean-verified compilation (Objective):** Prove in Lean 4 that any well-typed `ZLeanCore` derivation compiles to a target certificate accepted by a formally verified `PureZFC` checker for the exact closed relational translation of the core statement.
-- **Checked source correspondence (Objective):** Validate via a small pure correspondence checker (`checkCorrespondence`) that the compiled `ZLeanCore` environment and statement match a canonical snapshot extracted from the source `Lean.Environment`.
-- **Independent validation:** Provide a separate, standalone validator (`zfc_check.py`) checking the frozen serialized certificate format outside Lean.
+```sh
+~/.local/bin/leap build --wfail
+mkdir -p artifacts
+```
 
-### Non-Goals & Scope Discipline
+Save the following as `artifacts/Example.lean`. Omitting `to` and both paths checks
+the proof and reports counts without writing files.
 
-- **No heuristic foundational claims:** Failure to compile a Lean declaration means *only* that its statement or proof uses a construction outside `ZLeanCore` or exceeds lowering resource bounds—never that the theorem requires large cardinals.
-- **Specialization is preprocessing, not certification:** Call-site specialization (preserving actual universe levels) only simplifies inputs; the ZF/ZFC guarantee comes strictly from the verified target derivation.
-- **Independent community project:** `lean2zfc` is an independent research and engineering project interoperating with Lean 4 and is not affiliated with or endorsed by the Lean FRO.
+```lean
+import Lean2ZFC
+
+theorem empty_fn_ext (f g : Empty → Bool) : f = g := by
+  funext x
+  exact Empty.elim x
+
+#zfc_certify empty_fn_ext to "artifacts/empty.cert.json" "artifacts/empty.stmt.json"
+#zfc_certify Nat.zero_add
+```
+
+```sh
+~/.local/bin/leap lean artifacts/Example.lean
+python3 validator/zfc_check.py artifacts/empty.cert.json --policy zfOnly --expect-statement artifacts/empty.stmt.json
+```
+
+The second file is the expected sentence computed from the source snapshot. Keep
+that expectation under your control when checking a certificate received from
+someone else. Without it the Python command checks the certificate's own claim.
+
+## Scope
+
+The core has `Empty`, `Unit`, `Bool`, `Nat`, simple functions, first-order logic,
+equality, primitive recursion and induction. The front end supports a subset of
+kernel proof terms for these constructs. It preserves actual universe arguments
+when specializing helpers. An unsupported construction or exhausted budget gives
+`UnsupportedFeature` or `ResourceLimitReached`. Neither diagnostic says anything
+about provability in ZF. Dependent function types, internal universes, arbitrary
+recursion and user-supplied axioms are outside this source fragment.
+
+This is an independent community project with no affiliation with the Lean FRO.
 
 ---
 
 ## Three-Layer Architecture
 
-Rather than adding function symbols or description primitives to the first-order certificate kernel, `lean2zfc` separates three layers:
+The compiler keeps all set encodings outside the first-order certificate kernel.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ Layer 1: ZLeanCore (Typed Construction Language)                         │
-│   Empty, Unit, Bool, Eq, Graph Functions (lam / app / funext), boolIf,   │
-│   explicit conversions (β, ι, δ), and staged extensions (Nat, Fin, Pi)   │
+│   Empty, Unit, Bool, Nat, Eq, Graph Functions (lam / app / funext),       │
+│   explicit conversions (β, ι, δ), recursion and induction                │
 └────────────────────────────────────┬─────────────────────────────────────┘
                                      │
                                      ▼
@@ -47,7 +84,7 @@ Rather than adding function symbols or description primitives to the first-order
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **Why ZFC set graphs for dependent types?** In ZFC, $\emptyset$ is an ordinary set and functions are graphs with exact domains. Empty-domain types such as $\mathrm{Fin}\ 0 \to \mathrm{Bool}$ have interpretation $\{\emptyset\}$, so any two inhabitants are equal by ordinary set extensionality without Partial Equivalence Relations (PERs).
+1. **Why ZFC set graphs for dependent types?** In ZFC, $\emptyset$ is an ordinary set and functions are graphs with exact domains. Empty-domain types such as $\mathrm{Empty} \to \mathrm{Bool}$ have interpretation $\{\emptyset\}$, so any two inhabitants are equal by ordinary set extensionality without Partial Equivalence Relations (PERs).
 2. **Why pure relational `PureZFC` at Layer 3?** Emitting certificates directly over $\{\in, =\}$ avoids putting definition-environment totality checks, proof-level definition elimination, or Metamath `$d` dummy-variable allocation inside the verified kernel and global compiler proofs.
 
 ---
@@ -57,31 +94,55 @@ Rather than adding function symbols or description primitives to the first-order
 | Guarantee | Target Artifact / Theorem | What It Establishes |
 | :--- | :--- | :--- |
 | **A. Target Checker Soundness** | `checkZFC_sound` (Lean 4) + reviewed `zfc_check.py` | Any certificate accepted under `policy ∈ {zfOnly, zfc}` with root sequent `(depth = 0, hyps = [], concl = stmt)` is derivable in `PureZF` (resp. `PureZFC`). *(Lean's proof covers `checkZFC`; `zfc_check.py` is an independently tested implementation of the same spec.)* |
-| **B. Core Compiler Soundness** | `compile_sound` (Lean 4) | Every valid `ZLeanCore` derivation compiles under `policy` to a `ZFCCert` accepted by `checkZFC` whose target formula equals `closeAllParams E Γ Ξ φ` (closing all open set, data, and hypothesis parameters). |
-| **C. Source Correspondence** | Canonical `SourceSnapshot` + `checkCorrespondence` | Binds the compiled `ZLeanCore` statement and definitions to a canonical snapshot from the pinned `Lean.Environment`, permitting audited statement-preserving replacements (such as set-graph `funext`) without spoofing conclusions or dropping premises. |
+| **B. Core Compiler Soundness** *(deferred, optional)* | `compile_sound` (Lean 4) | Not needed to trust an individual certificate ([`SPECIFICATION.md` §3.3](docs/SPECIFICATION.md)). Every valid `ZLeanCore` derivation compiles under `policy` to a `ZFCCert` accepted by `checkZFC` whose target formula equals `closeAllParams E Γ Ξ φ` (closing all open set, data, and hypothesis parameters). |
+| **C. Source Correspondence** | `checkCorrespondence_sound` and `certifySource_sound` | Binds the compiled `ZLeanCore` statement and definitions to a canonical snapshot from the pinned `Lean.Environment`, permitting audited statement-preserving replacements (such as set-graph `funext`) without spoofing conclusions or dropping premises. |
 
 ---
 
+The per-run theorems `certify_sound` and `certifySource_sound` connect accepted
+outputs to derivability. The latter is relative to the extracted snapshot and
+its [structural reading](Lean2ZFC/Source/Read.lean). Extraction, the mathematical
+interpretation of the translation, serialization and the Python implementation
+remain review boundaries. The [specification](docs/SPECIFICATION.md#42-statement-correspondence-and-trust-boundary)
+details the contract.
+
 ## Relationship to Prior Work
 
-- **Lisa (2024 *Mechanized HOL Reasoning in Set Theory*; Mar 2026 *Are Dependent Types in Set Theory Feasible?*):** Develops types-as-sets, contextual lambda/value representations, ADTs, and top-level polymorphism in first-order set theory (2024), and extends this to dependent products, Tarski–Grothendieck universes, and proof-producing typechecking in Lisa's extended logic (2026; inductive types and recursive definitions are not discussed in the 2026 paper, which refers back to the 2024 HOL work). `lean2zfc` targets bare relational `ZF`/`ZFC` (zero Grothendieck universes), aims for a global compiler-correctness proof in Lean 4, and extends incrementally to `Nat`, `Fin`, and primitive recursion.
+- **Lisa (2024 *Mechanized HOL Reasoning in Set Theory*; Mar 2026 *Are Dependent Types in Set Theory Feasible?*):** Develops types-as-sets, contextual lambda/value representations, ADTs, and top-level polymorphism in first-order set theory (2024), and extends this to dependent products, Tarski–Grothendieck universes, and proof-producing typechecking in Lisa's extended logic (2026; inductive types and recursive definitions are not discussed in the 2026 paper, which refers back to the 2024 HOL work). `lean2zfc` targets bare relational `ZF`/`ZFC` (zero Grothendieck universes), checks every output with a Lean-verified checker (with a global compiler-correctness proof as an optional later goal), and supports `Nat` and primitive recursion. `Fin` is planned.
 - **`con-leche` (2026):** Verifies an external Lean declaration checker in Lean via a uniform semantic model assuming `ZF⁻ + an ω-chain of Grothendieck universes`. `lean2zfc` instead produces per-theorem object-level derivations in plain `ZF`/`ZFC`.
 - **Carneiro (`hol2mm`, `MM0`, `ConZF`):** `hol2mm` translates OpenTheory/HOL proofs into `set.mm` ZFC; `ConZF` proves the consistency of first-order ZF from excluded middle as a hypothesis using two predicative universes without `Classical.choice`, `propext`, or `Quot.sound`—demonstrating why source axiom checklists alone cannot certify ZFC interpretability.
+- **Bresolin & Mamino ([*Reflections on Trusting Lean*](https://arxiv.org/abs/2610.30433), Oct 2026):** Shows that a sentence of second-order arithmetic is provable in ZFC plus infinitely many strongly inaccessible cardinals if and only if its translation is inhabited in Lean's type theory. This is a provability equivalence for arithmetic sentences only; it produces no per-theorem certificates and does not identify which theorems need only `ZF`/`ZFC`, which is what `lean2zfc` aims to do for its supported fragment.
 
 ---
 
 ## Documentation
 
-- **[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)** — Complete Frozen v0 technical specification: `PureZFC` sequent-DAG calculus, `ZLeanCore` v0 syntax/typing/conversion rules, strengthened $\exists!$ relational invariants, `ChoicePolicy`, and Guarantee C snapshot contract.
-- **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — Staged milestones (Milestones 1–7, with dependent features split across 6a–6d), v0 showcase theorems, and mandatory negative rejection suite.
+- **[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)** — The v0 and natural-number specification covers `PureZFC` sequent-DAG calculus, `ZLeanCore` v0 syntax/typing/conversion rules, strengthened $\exists!$ relational invariants, `ChoicePolicy`, and Guarantee C snapshot contract.
+- **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — Execution order, go / no-go test, staged milestones (1–7, with dependent features split across 6a–6d), v0 showcase theorems, and mandatory negative rejection suite.
 
-## Building & Testing
+## Testing and layout
 
-```bash
-lake build        # Lean 4.36.0 (see lean-toolchain); tests are `#guard`s and run during the build
+```sh
+python3 tests/test_validator.py
+scripts/lean2zfc list
+scripts/lean2zfc emit myNot_myNot artifacts/not.cert.json artifacts/not.stmt.json
+python3 scripts/measure_sharing.py artifacts/not.cert.json
 ```
 
-Layout: `Lean2ZFC/PureZFC/` (syntax, axioms, certificates, `checkZFC`, JSON), `Lean2ZFC/ZLeanCore/` (v0 syntax and checker), `Lean2ZFCTests/` (positive and negative suites), `schema/` and [`docs/CERTIFICATE_SCHEMA.md`](docs/CERTIFICATE_SCHEMA.md) (frozen certificate format).
+The cross-check suite uses Leap and Python for negative cases, mutation testing,
+the closed set-theory lemmas, and both hand-written and named inputs. The
+`scripts/lean2zfc` driver operates on the hand-written examples and library.
+Use `#zfc_certify` for Lean declarations.
+
+| Directory | Contents |
+| --- | --- |
+| [Source](Lean2ZFC/Source/) | Snapshot, structural reader, proof lowering, correspondence proof and command |
+| [ZLeanCore](Lean2ZFC/ZLeanCore/) | Syntax, typing, conversion and derivation checks |
+| [Compile](Lean2ZFC/Compile/) | Relational translation, unfolding, compiler, per-run proof and hand-written examples |
+| [ZF](Lean2ZFC/ZF/) and [Build](Lean2ZFC/Build/) | Set theory lemmas, proof extraction, schema replay and certificate builder |
+| [PureZFC](Lean2ZFC/PureZFC/) | Sequent kernel, soundness theorem, relational predicates and JSON |
+| [validator](validator/), [schema](schema/) | Independent checker and [certificate format](docs/CERTIFICATE_SCHEMA.md) |
+| [Lean2ZFCTests](Lean2ZFCTests/), [tests](tests/), [scripts](scripts/) | Lean tests, cross-checks, driver and measurement tools |
 
 ## License
 

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run the lean2zfc command line tool through Leap. Paths are relative to the project directory.
+cd "$(dirname "$0")/.." || exit 2
+LEAN2ZFC_ARGS="$(printf '%s\n' "$@")"
+export LEAN2ZFC_ARGS
+exec "${LEAP:-$HOME/.local/bin/leap}" --quiet lean scripts/run.lean

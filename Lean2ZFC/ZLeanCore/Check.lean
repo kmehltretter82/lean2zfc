@@ -1,7 +1,7 @@
 import Lean2ZFC.ZLeanCore.Syntax
 
 /-!
-# `ZLeanCore` v0 checker (spec §2.2)
+# `ZLeanCore` checker (spec §2.2, §2.4)
 
 Executable type / conversion / derivation checker. Judgements are *inferred*:
 `inferTm`, `inferConv`, `inferPConv`, `inferDeriv` return the type/equation/proposition or `none`.
@@ -33,6 +33,14 @@ def inferTm (E : CoreEnv) : List CoreTy → CoreTm → Option CoreTy
   | _, .const c => do
     let d ← E.findConst c
     pure d.ty
+  | _, .zero => some .nat
+  | Γ, .succ t => do
+    req (inferTm E Γ t == some .nat)
+    pure .nat
+  | Γ, .natRec C z s n => do
+    req (inferTm E Γ z == some C && inferTm E Γ s == some (.fn .nat (.fn C C)) &&
+      inferTm E Γ n == some .nat)
+    pure C
 
 /-- Well-formedness of propositions (every `eq` is well-typed). -/
 def wfProp (E : CoreEnv) : List CoreTy → CoreProp → Bool
@@ -92,6 +100,22 @@ def inferConv (E : CoreEnv) : List CoreTy → TermConv → Option (CoreTm × Cor
   | _, .cDelta c => do
     let d ← E.findConst c
     pure (.const c, d.body, d.ty)
+  | Γ, .cCongSucc κ => do
+    let (a, b, A) ← inferConv E Γ κ
+    req (A == .nat)
+    pure (.succ a, .succ b, .nat)
+  | Γ, .cCongNatRec C κz κs κn => do
+    let (z, z', Cz) ← inferConv E Γ κz
+    let (s, s', Cs) ← inferConv E Γ κs
+    let (n, n', Cn) ← inferConv E Γ κn
+    req (Cz == C && Cs == .fn .nat (.fn C C) && Cn == .nat)
+    pure (.natRec C z s n, .natRec C z' s' n', C)
+  | Γ, .cIotaZero C z s => do
+    req (inferTm E Γ z == some C && inferTm E Γ s == some (.fn .nat (.fn C C)))
+    pure (.natRec C z s .zero, z, C)
+  | Γ, .cIotaSucc C z s n => do
+    req (inferTm E Γ (.natRec C z s n) == some C)
+    pure (.natRec C z s (.succ n), .app (.app s n) (.natRec C z s n), C)
 
 /-- Proposition conversion: returns `(φ, ψ)` with `φ ≡ ψ`. -/
 def inferPConv (E : CoreEnv) : List CoreTy → PropConv → Option (CoreProp × CoreProp)
@@ -236,11 +260,19 @@ def inferDeriv (E : CoreEnv) : List CoreTy → List CoreProp → CoreDeriv → O
   | _, _, .thmRef name => do
     let t ← E.findThm name
     pure t.stmt
+  | _, _, .boolNe => some (.not (.eq .bool .bfalse .btrue))
+  | Γ, Ξ, .natInd φ d0 dS t => do
+    req (wfProp E (.nat :: Γ) φ && inferTm E Γ t == some .nat)
+    req (inferDeriv E Γ Ξ d0 == some (φ.subst0 .zero))
+    req (inferDeriv E Γ Ξ dS == some (.all .nat (.imp φ φ.substSucc)))
+    pure (φ.subst0 t)
 
-/-- `d` proves the closed-over-`Γ` proposition `φ` under hypotheses `Ξ`. -/
+/-- `d` proves the closed-over-`Γ` proposition `φ` under hypotheses `Ξ`.
+Every hypothesis must be well-formed in `Γ`, whether or not `d` uses it: `closeAllParams` closes
+over all of `Ξ`, so an ill-scoped hypothesis would leave the target statement open. -/
 def checkCore (E : CoreEnv) (Γ : List CoreTy) (Ξ : List CoreProp) (d : CoreDeriv)
     (φ : CoreProp) : Bool :=
-  wfProp E Γ φ && inferDeriv E Γ Ξ d == some φ
+  Ξ.all (wfProp E Γ) && wfProp E Γ φ && inferDeriv E Γ Ξ d == some φ
 
 private def checkEntry (acc : CoreEnv) : EnvEntry → Bool
   | .const d =>

@@ -1,7 +1,7 @@
 import Lean2ZFC.Basic
 
 /-!
-# `ZLeanCore` v0 syntax (spec §2.2)
+# `ZLeanCore` syntax: v0 (spec §2.2) and the `Nat` extension (spec §2.4)
 
 Naming differences from the spec's grammar (because of Lean keywords / clashes):
 `CoreProp.True/False/Not/And/Or/Imp/Iff/Forall/Exists/Eq` are written
@@ -14,6 +14,7 @@ inductive CoreTy where
   | empty
   | unit
   | bool
+  | nat                                     -- since Milestone 6a
   | fn (A B : CoreTy)
   deriving DecidableEq, Repr
 
@@ -27,6 +28,10 @@ inductive CoreTm where
   | app (t u : CoreTm)
   | boolIf (C : CoreTy) (t0 t1 tb : CoreTm) -- non-dependent eliminator
   | const (c : String)
+  -- since Milestone 6a
+  | zero
+  | succ (t : CoreTm)
+  | natRec (C : CoreTy) (z s n : CoreTm)    -- z : C, s : Nat → C → C, n : Nat
   deriving DecidableEq, Repr
 
 namespace CoreTm
@@ -41,6 +46,9 @@ def ren : (Nat → Nat) → CoreTm → CoreTm
   | f, .app t u => .app (ren f t) (ren f u)
   | f, .boolIf C a b c => .boolIf C (ren f a) (ren f b) (ren f c)
   | _, .const c => .const c
+  | _, .zero => .zero
+  | f, .succ t => .succ (ren f t)
+  | f, .natRec C z s n => .natRec C (ren f z) (ren f s) (ren f n)
 
 def shift (t : CoreTm) : CoreTm := t.ren (· + 1)
 
@@ -58,6 +66,9 @@ def subst : (Nat → CoreTm) → CoreTm → CoreTm
   | σ, .app t u => .app (subst σ t) (subst σ u)
   | σ, .boolIf C a b c => .boolIf C (subst σ a) (subst σ b) (subst σ c)
   | _, .const c => .const c
+  | _, .zero => .zero
+  | σ, .succ t => .succ (subst σ t)
+  | σ, .natRec C z s n => .natRec C (subst σ z) (subst σ s) (subst σ n)
 
 /-- `t.subst0 u`: instantiate var 0 with `u`, lowering the remaining indices. -/
 def subst0 (t : CoreTm) (u : CoreTm) : CoreTm :=
@@ -91,6 +102,9 @@ def occurs : Nat → CoreTm → Bool
   | k, .app t u => occurs k t || occurs k u
   | k, .boolIf _ a b c => occurs k a || occurs k b || occurs k c
   | _, .const _ => false
+  | _, .zero => false
+  | k, .succ t => occurs k t
+  | k, .natRec _ z s n => occurs k z || occurs k s || occurs k n
 
 end CoreTm
 
@@ -124,6 +138,10 @@ def subst : (Nat → CoreTm) → CoreProp → CoreProp
 
 def subst0 (u : CoreTm) (φ : CoreProp) : CoreProp :=
   φ.subst (fun i => if i = 0 then u else .var (i - 1))
+
+/-- `φ[succ x / x]` for the variable `x` = var 0, which stays in scope. -/
+def substSucc (φ : CoreProp) : CoreProp :=
+  φ.subst (fun i => if i = 0 then .succ (.var 0) else .var i)
 
 def occurs : Nat → CoreProp → Bool
   | _, .top => false
@@ -163,6 +181,11 @@ inductive TermConv where
   | cIotaFalse (C : CoreTy) (t₀ t₁ : CoreTm)
   | cIotaTrue (C : CoreTy) (t₀ t₁ : CoreTm)
   | cDelta (c : String)
+  -- since Milestone 6a
+  | cCongSucc (κ : TermConv)
+  | cCongNatRec (C : CoreTy) (κz κs κn : TermConv)
+  | cIotaZero (C : CoreTy) (z s : CoreTm)   -- natRec C z s zero ≡ z
+  | cIotaSucc (C : CoreTy) (z s n : CoreTm) -- natRec C z s (succ n) ≡ s n (natRec C z s n)
   deriving DecidableEq, Repr
 
 inductive PropConv where
@@ -204,6 +227,10 @@ inductive CoreDeriv where
   | funext (A B : CoreTy) (f g : CoreTm) (d : CoreDeriv)
   | conv (K : PropConv) (d : CoreDeriv)
   | thmRef (name : String)
+  -- since Milestone 6a
+  | boolNe                                 -- ¬ (false = true)
+  | natInd (φ : CoreProp) (d0 dS : CoreDeriv) (t : CoreTm)
+      -- d0 : φ[zero], dS : ∀ n : Nat, φ[n] → φ[succ n]; proves φ[t]
   deriving Repr
 
 structure ConstDecl where

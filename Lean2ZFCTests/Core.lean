@@ -1,4 +1,4 @@
-import Lean2ZFC.ZLeanCore.Check
+import Lean2ZFC.Compile.Showcase
 
 /-!
 # Milestone 1 tests for the `ZLeanCore` v0 checker
@@ -9,51 +9,7 @@ The two frozen v0 showcase theorems (`myNot_myNot`, `empty_fn_ext`) written out 
 
 namespace Lean2ZFC.ZLeanCore.Tests
 
-open CoreTm TermConv PropConv CoreDeriv
-
-/-- `def myNot (b : Bool) : Bool := match b with | false => true | true => false`
-lowered to a `boolIf`. -/
-def myNotBody : CoreTm := .boolIf .bool .btrue .bfalse (.var 0)
-def cNot : CoreTm := .const "myNot"
-
-def notFalseConv : TermConv :=   -- myNot false ≡ true
-  cTrans (cTrans (cCongApp (cDelta "myNot") (cRefl .bfalse)) (cBeta .bool myNotBody .bfalse))
-    (cIotaFalse .bool .btrue .bfalse)
-def notTrueConv : TermConv :=    -- myNot true ≡ false
-  cTrans (cTrans (cCongApp (cDelta "myNot") (cRefl .btrue)) (cBeta .bool myNotBody .btrue))
-    (cIotaTrue .bool .btrue .bfalse)
-
-def nn (t : CoreTm) : CoreTm := .app cNot (.app cNot t)
-
-def nnFalseConv : TermConv :=    -- myNot (myNot false) ≡ false
-  cTrans (cCongApp (cRefl cNot) notFalseConv) notTrueConv
-def nnTrueConv : TermConv :=     -- myNot (myNot true) ≡ true
-  cTrans (cCongApp (cRefl cNot) notTrueConv) notFalseConv
-
-def myNotStmt : CoreProp := .all .bool (.eq .bool (nn (.var 0)) (.var 0))
-
-def myNotProof : CoreDeriv :=
-  .forallIntro .bool
-    (.boolInd (.eq .bool (nn (.var 0)) (.var 0))
-      (.conv (fcCongEq .bool (cSymm nnFalseConv) (cRefl .bfalse)) (.eqRefl .bool .bfalse))
-      (.conv (fcCongEq .bool (cSymm nnTrueConv) (cRefl .btrue)) (.eqRefl .bool .btrue))
-      (.var 0))
-
-def emptyFn : CoreTy := .fn .empty .bool
-
-def emptyFnExtStmt : CoreProp :=
-  .all emptyFn (.all emptyFn (.eq emptyFn (.var 1) (.var 0)))
-
-def emptyFnExtProof : CoreDeriv :=
-  .forallIntro emptyFn (.forallIntro emptyFn
-    (.funext .empty .bool (.var 1) (.var 0)
-      (.forallIntro .empty
-        (.emptyInd (.eq .bool (.app (.var 2) (.var 0)) (.app (.var 1) (.var 0))) (.var 0)))))
-
-def showcaseEnv : CoreEnv := [
-  .const { name := "myNot", ty := .fn .bool .bool, body := .lam .bool myNotBody },
-  .thm { name := "myNot_myNot", stmt := myNotStmt, proof := myNotProof },
-  .thm { name := "empty_fn_ext", stmt := emptyFnExtStmt, proof := emptyFnExtProof } ]
+open CoreTm TermConv PropConv CoreDeriv Showcase
 
 #guard checkCoreEnv showcaseEnv
 
@@ -90,5 +46,33 @@ def showcaseEnv : CoreEnv := [
 #guard inferDeriv showcaseEnv [] [] (.funext .empty .bool .unit .unit .trueIntro) == none
 -- `emptyInd` needs a term of type `Empty`.
 #guard inferDeriv [] [] [] (.emptyInd .bot .bfalse) == none
+-- Hypotheses must be well-formed in `Γ`, even when the derivation does not use them.
+#guard !checkCore [] [] [.eq .bool (.var 5) (.var 5)] .trueIntro .top   -- out-of-scope variable
+#guard !checkCore [] [] [.eq .bool .unit .unit] .trueIntro .top         -- ill-typed equation
+#guard !checkCore [] [] [.top, .eq .bool .unit .unit] .trueIntro .top   -- not only the first one
+-- The same kind of hypothesis is accepted once its variable is in scope.
+#guard checkCore [] [.bool] [.eq .bool (.var 0) (.var 0)] (.hyp 0) (.eq .bool (.var 0) (.var 0))
+
+/-! ### `Nat` -/
+
+#guard inferTm [] [] (.succ .btrue) == none
+#guard inferTm [] [] (.natRec .bool .zero (.lam .nat (.lam .bool (.var 0))) .zero) == none   -- base case
+#guard inferTm [] [] (.natRec .nat .zero (.lam .nat (.succ (.var 0))) .zero) == none         -- step
+#guard inferTm [] [] (.natRec .nat .zero addStep .btrue) == none                             -- argument
+#guard inferConv [] [] (.cIotaSucc .nat .zero addStep .zero) ==
+  some (.natRec .nat .zero addStep (.succ .zero),
+    .app (.app addStep .zero) (.natRec .nat .zero addStep .zero), .nat)
+#guard inferConv [] [] (.cIotaSucc .nat .zero addStep .btrue) == none
+-- induction needs a base case and a step for the same proposition
+def eq0 : CoreProp := .eq .nat (.var 0) .zero
+#guard inferDeriv [] [.nat] [] (.natInd eq0 (.eqRefl .nat .zero) (.hyp 0) (.var 0)) == none
+#guard inferDeriv [] [.nat] [.all .nat (.imp eq0 eq0)]
+  (.natInd eq0 (.eqRefl .nat .zero) (.hyp 0) (.var 0)) == none
+#guard inferDeriv [] [.nat] [.all .nat (.imp eq0 (.eq .nat (.succ (.var 0)) .zero))]
+  (.natInd eq0 (.eqRefl .nat .zero) (.hyp 0) (.var 0)) == some eq0
+#guard inferDeriv [] [.nat] [.all .nat (.imp eq0 (.eq .nat (.succ (.var 0)) .zero))]
+  (.natInd eq0 .trueIntro (.hyp 0) (.var 0)) == none
+#guard inferDeriv [] [.bool] [.all .nat (.imp eq0 (.eq .nat (.succ (.var 0)) .zero))]
+  (.natInd eq0 (.eqRefl .nat .zero) (.hyp 0) (.var 0)) == none
 
 end Lean2ZFC.ZLeanCore.Tests

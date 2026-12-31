@@ -40,7 +40,7 @@ Let `Pₚ` denote the sequent of step `p`.
 | :--- | :--- | :--- |
 | `hyp` | – | `hyps = [concl]` |
 | `weaken` | `p` | same depth/concl as `Pₚ`; every hyp of `Pₚ` occurs in `hyps` |
-| `mp` | `p`,`q` | `Pₚ.concl = φ→ψ`, `P_q.concl = φ`, `concl = ψ`; depths and hyp lists of `Pₚ`,`P_q`, step all equal |
+| `mp` | `p`,`q` | `Pₚ.concl = φ→ψ`, `P_q.concl = φ`, `concl = ψ`; depths of `Pₚ`,`P_q`, step all equal; every hyp of `Pₚ` and of `P_q` occurs in `hyps` |
 | `impIntro` | `p`,`phi` | same depth; `hyps = Pₚ.hyps` with all copies of `phi` removed; `concl = phi → Pₚ.concl` |
 | `exFalso` | `p` | `Pₚ.concl = ⊥`, same depth & hyps |
 | `dne` | `p` | `Pₚ.concl = ¬¬concl`, same depth & hyps |
