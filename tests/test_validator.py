@@ -234,6 +234,30 @@ class Suite(unittest.TestCase):
         cert.write_text(json.dumps(dict(doc, proof={"hyp": {"index": 0}})))
         rejected("unbound hypothesis", "izf", "check", cert, stmt)
 
+    def test_izf_distinct_paths(self):
+        path = self.dir / "saved.json"
+        def reject(other, reason="expected two distinct paths"):
+            code, out = lean("izf", "emit", "outside", path, other)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn(reason, out)
+
+        reject(f"{self.dir}/./saved.json")
+        self.assertFalse(path.exists())
+        path.write_text("original")
+        alias = self.dir / "alias.json"
+        alias.symlink_to(path)
+        reject(alias)
+        hard = self.dir / "hard.json"
+        os.link(path, hard)
+        reject(hard)
+        dangling = self.dir / "dangling.json"
+        missing = self.dir / "absent.json"
+        dangling.symlink_to(missing)
+        reject(dangling, "refusing to write through dangling symlink")
+        reject(self.dir, "expected an output file")
+        self.assertFalse(missing.exists())
+        self.assertEqual(path.read_text(), "original")
+
     def test_izf_brouwer(self):
         cert = self.dir / "finiteInput.json"
         stmt = self.dir / "finiteInput.stmt.json"
