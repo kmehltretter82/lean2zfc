@@ -240,9 +240,9 @@ scripts/lean2zfc emit myNot_myNot artifacts/not.cert.json artifacts/not.stmt.jso
 python3 scripts/measure_sharing.py artifacts/not.cert.json
 ```
 
-For the extended Lean core arithmetic benchmarks, run one build at a
-time. The last theorem can take several minutes. The Metamath test needs the
-[local verifier and pinned database](docs/METAMATH.md).
+The extended Lean core arithmetic benchmarks take about 15 seconds to generate.
+The Metamath test needs the [local verifier and pinned database](docs/METAMATH.md)
+and about 4.4 GB of memory.
 
 ```sh
 mkdir -p artifacts/dag

@@ -70,6 +70,8 @@ theorem checkZFC_sound (policy : ChoicePolicy) (cert : ZFCCert) (stmt : Formula)
 ```
 where `theoryOf .zfOnly = PureZF` and `theoryOf .zfc = PureZFC`.
 
+> **Boundary Note on stored values:** `Formula` stores a hash, a size and a free-variable bound in every node, using Lean's computed fields. The logical type has only the five constructors of §1.1. Equality returns a proof of either answer. [Fast.lean](../Lean2ZFC/PureZFC/Fast.lean) proves the compiled versions of `wfAt`, `shift` and `inst` equal to the definitions in [Syntax.lean](../Lean2ZFC/PureZFC/Syntax.lean). Running the checker relies on Lean's implementation of computed fields, `@[csimp]` and pointer equality, as part of trusting compiled Lean code. `zfc_check.py` uses none of this.
+>
 > **Boundary Note on `zfc_check.py`:** `checkZFC_sound` verifies the pure Lean checker `checkZFC` only. It does not formally verify `zfc_check.py`, JSON parsing, or serialization; `zfc_check.py` is an independently reviewed and tested implementation of the frozen JSON certificate format.
 >
 > **Boundary Note on `ZFSet`:** Evaluating formulas in Lean's `ZFSet` model neither proves first-order `ZF`/`ZFC` derivability nor validates statement correspondence, and is never used as a primary soundness guarantee.

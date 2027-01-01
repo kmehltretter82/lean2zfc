@@ -5,6 +5,11 @@ import Lean2ZFC.Basic
 
 Single-sorted classical first-order logic over `{∈, =}` with De Bruijn variables.
 Atoms mention variables only (no function symbols, no constants).
+
+Every node stores its hash, its size and a bound on its free variables. These are *computed
+fields*: the logical type still has the five constructors below and nothing else, and the stored
+values are determined by them. They let the builder and the checker compare, measure and skip
+shared formulas without walking through them.
 -/
 
 namespace Lean2ZFC.PureZFC
@@ -15,9 +20,62 @@ inductive Formula where
   | bot                      -- ⊥
   | imp (φ ψ : Formula)      -- φ → ψ
   | all (φ : Formula)        -- ∀ x, φ   (binds index 0)
-  deriving DecidableEq, Repr, Inhabited
+with
+  /-- The same values as `deriving Hashable`. -/
+  @[computed_field] hashCode : Formula → UInt64
+    | .mem i j => mixHash (mixHash 0 (hash i)) (hash j)
+    | .eq i j => mixHash (mixHash 1 (hash i)) (hash j)
+    | .bot => 2
+    | .imp φ ψ => mixHash (mixHash 3 φ.hashCode) ψ.hashCode
+    | .all φ => mixHash 4 φ.hashCode
+  /-- Number of core grammar nodes, counting repeated subformulas every time. -/
+  @[computed_field] size : Formula → Nat
+    | .mem _ _ => 1
+    | .eq _ _ => 1
+    | .bot => 1
+    | .imp φ ψ => φ.size + ψ.size + 1
+    | .all φ => φ.size + 1
+  /-- The least `d` with `wfAt d φ`: one more than the largest free index, 0 if there is none. -/
+  @[computed_field] bound : Formula → Nat
+    | .mem i j => max i j + 1
+    | .eq i j => max i j + 1
+    | .bot => 0
+    | .imp φ ψ => max φ.bound ψ.bound
+    | .all φ => φ.bound - 1
+  deriving Repr, Inhabited
+
+instance : Hashable Formula := ⟨Formula.hashCode⟩
 
 namespace Formula
+
+/-- Equality test that stops at shared nodes and at different hashes. The result is a proof of
+`φ = ψ` or of `φ ≠ ψ`, so neither shortcut has to be trusted to be used correctly. -/
+def decEq (φ ψ : Formula) : Decidable (φ = ψ) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) φ ψ fun _ =>
+    if h : φ.hashCode = ψ.hashCode then
+      match φ, ψ with
+      | .mem i j, .mem k l | .eq i j, .eq k l =>
+        if e : i = k ∧ j = l then isTrue (by rw [e.1, e.2]) else isFalse (by simpa using e)
+      | .bot, .bot => isTrue rfl
+      | .imp a b, .imp c d =>
+        match decEq a c with
+        | isFalse n => isFalse (by simp [n])
+        | isTrue e =>
+          match decEq b d with
+          | isFalse n => isFalse (by simp [n])
+          | isTrue e' => isTrue (by rw [e, e'])
+      | .all a, .all b =>
+        match decEq a b with
+        | isFalse n => isFalse (by simp [n])
+        | isTrue e => isTrue (by rw [e])
+      | .mem .., .eq .. | .mem .., .bot | .mem .., .imp .. | .mem .., .all ..
+      | .eq .., .mem .. | .eq .., .bot | .eq .., .imp .. | .eq .., .all ..
+      | .bot, .mem .. | .bot, .eq .. | .bot, .imp .. | .bot, .all ..
+      | .imp .., .mem .. | .imp .., .eq .. | .imp .., .bot | .imp .., .all ..
+      | .all .., .mem .. | .all .., .eq .. | .all .., .bot | .all .., .imp .. => isFalse nofun
+    else isFalse fun e => h (congrArg hashCode e)
+
+instance : DecidableEq Formula := decEq
 
 /-- Apply an index renaming `f` to all *free* variables (binders are respected via `liftRen`). -/
 def ren : (Nat → Nat) → Formula → Formula

@@ -148,10 +148,26 @@ files against the separately written goals. These runs certify the named
 theorems. They do not establish that the general compiler always succeeds.
 
 **Recommendation.** Keep the compact transport and the expanded cost metric.
-The time to build `Nat.mul_comm` makes reducing repeated conversion and
+The time to build `Nat.mul_comm` made reducing repeated conversion and
 substitution work a higher priority than adding more arithmetic examples.
-The high ratio of repeated subformulas explains the storage savings, while
-the compiler and Lean checker still traverse expanded formulas.
+The next section has the result.
+
+### Faster construction and checking
+
+Hashing, comparing and renaming used to walk through expanded formulas. Each formula
+node now stores its hash, its size and a bound on its free variables, and the builder
+renames every shared subformula only once. All six certificates are byte-identical to
+the earlier ones. Times are in milliseconds on the same machine, in Leap's interpreter.
+
+| Source theorem | Build | Lean check | Shared encoding |
+| --- | ---: | ---: | ---: |
+| `Nat.zero_add` | 6,424 → 464 | 547 → 49 | 1,107 → 82 |
+| `Nat.add_assoc` | 18,898 → 806 | 1,580 → 84 | 2,893 → 139 |
+| `Nat.add_comm` | 28,828 → 1,537 | 2,491 → 142 | 4,672 → 208 |
+
+The complete `#zfc_certify` run for `Nat.mul_comm` went from 270.81 s to 6.98 s.
+Generating all six files takes 14 s. The expanded node counts are unchanged, as is
+the original budget.
 
 ---
 

@@ -224,13 +224,14 @@ abbrev Leaf := Formula → Formula → M (Option Thm)
 at leaves. A subformula of the second half of an implication may use the first half as a
 hypothesis. -/
 partial def congr (leaf : Leaf) (t : Thm) (ψ : Formula) : M Thm := do
+  let ψ ← share ψ
   if t.concl == ψ then return t
   if let some l ← leaf t.concl ψ then return ← mp l t
   match t.concl, ψ with
   | .imp a _, .imp a' b' =>
     let ha ← congr leaf (← hyp a') a
     impI a' (← congr leaf (← mp t ha) b')
-  | .all _, .all b => allI fun x => do congr leaf (← allE t x) (b.inst x)
+  | .all _, .all b => allI fun x => do congr leaf (← allE t x) (← inst b x)
   | φ, _ => throw s!"compile: formulas do not match:\n{repr φ}\n{repr ψ}"
 
 /-- `congr` as an implication. -/

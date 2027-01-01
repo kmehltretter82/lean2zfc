@@ -24,6 +24,7 @@ def use (name : String) (preds : List (Nat × Formula)) (vars : List Nat) (prems
   if s.preds == 0 then
     Pf.run lookup { names := vars.toArray } (.call name [] (List.range vars.length)) prems
   else do
+    let preds ← preds.mapM fun (ar, β) => return (ar, ← share β)
     let key := (name, ← depth, preds, vars, prems.map (·.idx))
     if let some proof := (← get).instances[key]? then return proof
     let proof ← Pf.run lookup { preds := preds.toArray, names := vars.toArray } s.pf prems

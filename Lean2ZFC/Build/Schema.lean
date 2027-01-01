@@ -78,20 +78,19 @@ def Inst.push (I : Inst) (x : Nat) : Inst := { I with names := I.names.push x }
 
 namespace SF
 
-/-- Instantiate under `c` binders. -/
-def inst (I : Inst) : (c : Nat) → SF → Except String Formula
-  | c, .mem i j => return .mem (← v c i) (← v c j)
-  | c, .eq i j => return .eq (← v c i) (← v c j)
-  | _, .bot => return .bot
-  | c, .imp φ ψ => return .imp (← inst I c φ) (← inst I c ψ)
-  | c, .all φ => return .all (← inst I (c + 1) φ)
+/-- Instantiate under `c` binders. The result is a stored copy, and `I.preds` must be. -/
+def inst (I : Inst) : (c : Nat) → SF → M Formula
+  | c, .mem i j => do node (.mem (← v c i) (← v c j))
+  | c, .eq i j => do node (.eq (← v c i) (← v c j))
+  | _, .bot => node .bot
+  | c, .imp φ ψ => do node (.imp (← inst I c φ) (← inst I c ψ))
+  | c, .all φ => do node (.all (← inst I (c + 1) φ))
   | c, .pred k args => do
     let some (ar, β) := I.preds[k]? | throw s!"schema: missing predicate {k}"
     unless ar == args.length do throw s!"schema: predicate {k} has arity {ar}, not {args.length}"
-    let args ← args.toArray.mapM (v c)
-    return β.ren fun i => if i < ar then args[i]! else i - ar + c
+    rename (.args (← args.mapM (v c)) c) 0 β
 where
-  v (c i : Nat) : Except String Nat :=
+  v (c i : Nat) : M Nat :=
     if i < c then return i else
       match I.names[i - c]? with
       | some n => return n + c

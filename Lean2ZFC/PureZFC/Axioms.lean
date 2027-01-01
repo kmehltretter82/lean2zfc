@@ -1,4 +1,4 @@
-import Lean2ZFC.PureZFC.Syntax
+import Lean2ZFC.PureZFC.Fast
 
 /-!
 # ZF / ZFC axioms as `PureZFC` sentences (spec §1.3)

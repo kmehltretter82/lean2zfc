@@ -49,6 +49,10 @@ selects just the generated theorem. To verify a standalone file using
 [mmverify.py](https://github.com/david-a-wheeler/mmverify.py), run
 `python3 mmverify.py empty-standalone.mm -v 1`.
 
+[RiemannHypothesis.mm](../challenge/RiemannHypothesis.mm) states the Riemann
+Hypothesis in the notation of `set.mm`, with an unknown proof `?`. It was written by
+hand and is independent of the exporter. Its equivalence to Mathlib's statement is unproved.
+
 ## ZF and ZFC
 
 The default is `zfOnly`. Choice is permitted only when the input policy is
@@ -120,6 +124,22 @@ The measured sizes are bytes. The library column excludes the shared
 | `Nat.zero_add` | 185,962,182 | 2,384,811 | 2,388,951 | No |
 | Choice axiom | 2,915 | 10,485 | 6,545 | Yes |
 
+The arithmetic theorems start from [shared JSON](CERTIFICATE_SCHEMA.md#shared-formulas).
+The reference verifier accepted both outputs for the first four. None uses Choice.
+
+| Input | Shared JSON | Standalone | Library proof | Verified by Metamath |
+| --- | ---: | ---: | ---: | --- |
+| `Nat.add_assoc` | 1,489,413 | 4,288,449 | 4,285,470 | Yes |
+| `Nat.add_comm` | 2,378,109 | 7,352,882 | 7,351,976 | Yes |
+| `Nat.mul_zero` | 985,503 | 2,594,162 | 2,590,635 | Yes |
+| `Nat.mul_succ` | 1,399,605 | 4,004,108 | 4,001,705 | Yes |
+| `Nat.mul_comm` | 7,794,642 | 26,774,445 | not measured | **No**, out of memory |
+
+`Nat.mul_comm` has been checked by Lean and by `zfc_check.py` only. The reference
+verifier stores the expanded formula of every proof step. On the standalone file it
+reached 37.8 GB and was killed by the operating system, without reporting a proof
+error. Splitting the export into separately verified lemmas should avoid this.
+
 The proof writer reuses syntax and proof subtrees through Metamath's compressed
 proof references. These sizes leave the cost of generating and reading the
 original JSON unchanged.
@@ -148,3 +168,7 @@ open Lean2ZFC.Examples
 METAMATH="$(command -v metamath)" SET_MM=artifacts/mm/set.mm ZFC_EXAMPLES=artifacts/source \
   python3 tests/test_metamath.py -v
 ```
+
+For the shared arithmetic examples, generate them with
+[arithmetic.lean](../scripts/arithmetic.lean) and set `ZFC_DAG=artifacts/dag`.
+`Nat.mul_comm` also needs `ZFC_LARGE=1` and more than 37.8 GB of memory.

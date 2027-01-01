@@ -20,6 +20,7 @@ MM = os.environ.get("METAMATH")
 SET = os.environ.get("SET_MM")
 EXAMPLES = os.environ.get("ZFC_EXAMPLES")
 DAG = os.environ.get("ZFC_DAG")
+LARGE = os.environ.get("ZFC_LARGE")
 
 
 def exists_self():
@@ -196,8 +197,17 @@ class ExportTests(unittest.TestCase):
 
     @unittest.skipUnless(DAG and SET and MM, "set ZFC_DAG, SET_MM and METAMATH for arithmetic")
     def test_arithmetic(self):
-        for name in ("Nat.zero_add", "Nat.add_assoc", "Nat.add_comm", "Nat.mul_zero",
-                     "Nat.mul_succ", "Nat.mul_comm"):
+        self.arithmetic("Nat.zero_add", "Nat.add_assoc", "Nat.add_comm", "Nat.mul_zero",
+                        "Nat.mul_succ")
+
+    # The reference verifier keeps the expanded formula of every step. It was killed
+    # at 37.8 GB on this proof, so a default run must not start it.
+    @unittest.skipUnless(LARGE and DAG and SET and MM, "set ZFC_LARGE too, needs over 37.8 GB of memory")
+    def test_arithmetic_large(self):
+        self.arithmetic("Nat.mul_comm")
+
+    def arithmetic(self, *names):
+        for name in names:
             with self.subTest(name=name):
                 source = Path(DAG).resolve()
                 goal = source / f"{name}.stmt.json"
@@ -220,7 +230,8 @@ class ExportTests(unittest.TestCase):
         # The reference executable can exit successfully after an MM error.
         self.assertIn("verify proof l2zfc.*", log)
         self.assertIn("l2zfc." + key, log.split("verify proof l2zfc.*", 1)[1])
-        self.assertEqual(result.returncode == 0 and "?" not in log, valid, log[-1200:])
+        self.assertEqual(result.returncode == 0 and "?" not in log, valid,
+                         f"exit status {result.returncode}\n{log[-1200:]}")
 
 
 if __name__ == "__main__":

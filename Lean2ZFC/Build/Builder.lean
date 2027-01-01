@@ -16,37 +16,12 @@ indices used in certificates when a step is emitted.
 
 namespace Lean2ZFC.PureZFC
 
-deriving instance Hashable for Formula
-
 namespace Formula
-
-/-- Number of core grammar nodes. -/
-def size : Formula → Nat
-  | .mem .. => 1
-  | .eq .. => 1
-  | .bot => 1
-  | .imp φ ψ => φ.size + ψ.size + 1
-  | .all φ => φ.size + 1
-
-/-- Turn the free name `x` into the outermost bound variable: `abs x φ` is the body of `∀x. φ`. -/
-def abs (x : Nat) (φ : Formula) : Formula :=
-  φ.ren (fun i => if i = x then 0 else i + 1)
 
 /-- Convert names into de Bruijn indices at certificate depth `d`. -/
 def toIndex (d : Nat) (φ : Formula) : Formula := φ.ren (fun n => d - 1 - n)
 
 end Formula
-
-namespace ZFAxiom
-
-/-- Schema parameters are names while building; see `Formula.toIndex`. -/
-def toIndex (d : Nat) : ZFAxiom → ZFAxiom
-  | .separation φ => .separation (φ.ren (liftRen (liftRen (liftRen (fun n => d - 1 - n)))))
-  | .replacement ψ =>
-    .replacement (ψ.ren (liftRen (liftRen (liftRen (liftRen (fun n => d - 1 - n))))))
-  | a => a
-
-end ZFAxiom
 
 end Lean2ZFC.PureZFC
 
@@ -62,6 +37,24 @@ structure Thm where
   idx : Nat
   deriving Inhabited, Repr
 
+/-- The renamings of free variables used while building. -/
+inductive Renaming where
+  /-- Names to de Bruijn indices at certificate depth `d`, see `Formula.toIndex`. -/
+  | index (d : Nat)
+  /-- The name `x` becomes the outermost bound variable: from `φ` to the body of `∀x. φ`. -/
+  | abs (x : Nat)
+  /-- The outermost bound variable becomes the name `v`, see `Formula.inst`. -/
+  | inst (v : Nat)
+  /-- Instantiate a predicate with `args.length` arguments under `c` binders. -/
+  | args (args : List Nat) (c : Nat)
+  deriving BEq, Hashable
+
+def Renaming.apply : Renaming → Nat → Nat
+  | .index d, n => d - 1 - n
+  | .abs x, i => if i = x then 0 else i + 1
+  | .inst v, i => if i = 0 then v else i - 1
+  | .args l c, i => l.getD i (i - l.length + c)
+
 structure State where
   steps : Array CertStep := #[]
   /-- Number of variables currently in scope. -/
@@ -74,6 +67,10 @@ structure State where
   /-- Reuse subtrees across the stored name representation and indexed
   certificate sequents. The independent checker still sees ordinary formulas. -/
   formulas : Std.HashMap Formula Formula := {}
+  /-- Results of `rename`: renaming, number of binders passed, formula. -/
+  renamed : Std.HashMap (Renaming × Nat × Formula) Formula := {}
+  /-- Results of `stripDN`. -/
+  stripped : Std.HashMap Formula Formula := {}
   /-- Closed library lemmas proved so far, by name. -/
   closed : Std.HashMap String Thm := {}
   /-- The two halves of conjunctions built by `andI`, so that taking them apart is free. -/
@@ -93,14 +90,42 @@ abbrev M := StateT State (Except String)
 
 /-! ### Primitive steps -/
 
-private def share (f : Formula) : M Formula := do
+/-- The stored copy of `f`, whose immediate subformulas must be stored copies already. -/
+def node (f : Formula) : M Formula := do
   if let some g := (← get).formulas[f]? then return g
-  let g ← match f with
-    | .imp a b => pure (Formula.imp (← share a) (← share b))
-    | .all a => pure (Formula.all (← share a))
-    | _ => pure f
-  modify fun s => { s with formulas := s.formulas.insert g g }
-  return g
+  modify fun s => { s with formulas := s.formulas.insert f f }
+  return f
+
+/-- The stored copy of `f`. Formulas in a `Thm` are always stored copies, so comparing them and
+looking them up takes constant time. -/
+def share (f : Formula) : M Formula := do
+  if let some g := (← get).formulas[f]? then return g
+  match f with
+  | .imp a b => do node (.imp (← share a) (← share b))
+  | .all a => do node (.all (← share a))
+  | _ => node f
+
+/-- Rename the free variables of a stored copy, `c` binders down. Every subformula is renamed only
+once, however often it occurs. -/
+def rename (r : Renaming) (c : Nat) (f : Formula) : M Formula := do
+  if f.bound ≤ c then return f
+  let v := fun i => if i < c then i else r.apply (i - c) + c
+  match f with
+  | .mem i j => node (.mem (v i) (v j))
+  | .eq i j => node (.eq (v i) (v j))
+  | .bot => return f
+  | .imp a b => memo f do node (.imp (← rename r c a) (← rename r c b))
+  | .all a => memo f do node (.all (← rename r (c + 1) a))
+where
+  memo (f : Formula) (k : M Formula) : M Formula := do
+    let key := (r, c, f)
+    if let some g := (← get).renamed[key]? then return g
+    let g ← k
+    modify fun s => { s with renamed := s.renamed.insert key g }
+    return g
+
+/-- `f.inst v` for a stored copy `f`. -/
+def inst (f : Formula) (v : Nat) : M Formula := rename (.inst v) 0 f
 
 private def push (rule : Rule) (depth : Nat) (hyps : List Formula) (concl : Formula) : M Thm := do
   let concl ← share concl
@@ -108,7 +133,7 @@ private def push (rule : Rule) (depth : Nat) (hyps : List Formula) (concl : Form
   let key := (depth, hyps, concl)
   if let some idx := (← get).memo[key]? then return ⟨depth, hyps, concl, idx⟩
   let idx := (← get).steps.size
-  let indexed (p : Formula) := share (p.toIndex depth)
+  let indexed := rename (.index depth) 0
   let seq : Sequent := ⟨depth, ← hyps.mapM indexed, ← indexed concl⟩
   let nodes := concl.size + (hyps.map Formula.size).sum
   modify fun s => { s with
@@ -147,9 +172,14 @@ def liftTo (t : Thm) (d : Nat) : M Thm := do
 
 def hyp (φ : Formula) : M Thm := do push .hyp (← depth) [φ] φ
 
+/-- Schema parameters are names while building, like all formulas. -/
 def axiom_ (a : ZFAxiom) : M Thm := do
   let d ← depth
-  push (.ax (a.toIndex d)) d [] a.formula
+  let indexed ← match a with
+    | .separation φ => pure (ZFAxiom.separation (← rename (.index d) 3 (← share φ)))
+    | .replacement ψ => pure (ZFAxiom.replacement (← rename (.index d) 4 (← share ψ)))
+    | a => pure a
+  push (.ax indexed) d [] a.formula
 
 def mp (f a : Thm) : M Thm := do
   let .imp φ ψ := f.concl | throw s!"mp: not an implication: {repr f.concl}"
@@ -170,8 +200,9 @@ def mp (f a : Thm) : M Thm := do
 
 def impI (φ : Formula) (t : Thm) : M Thm := do
   -- `φ` may mention variables that `t` does not
+  let φ ← share φ
   let t ← liftTo t (← depth)
-  let r ← push (.impIntro t.idx (φ.toIndex t.depth)) t.depth (t.hyps.filter (· != φ))
+  let r ← push (.impIntro t.idx (← rename (.index t.depth) 0 φ)) t.depth (t.hyps.filter (· != φ))
     (.imp φ t.concl)
   modify fun s => { s with bodies := s.bodies.insert r.idx t }
   return r
@@ -193,21 +224,22 @@ def allI (k : Nat → M Thm) : M Thm := do
   modify fun s => { s with depth := x + 1 }
   let t ← liftTo (← k x) (x + 1)
   modify fun s => { s with depth := x }
-  push (.allIntro t.idx) x t.hyps (.all (t.concl.abs x))
+  push (.allIntro t.idx) x t.hyps (.all (← rename (.abs x) 0 t.concl))
 
 def allE (t : Thm) (v : Nat) : M Thm := do
   let .all φ := t.concl | throw "allE: not a universal formula"
   let t ← liftTo t (max t.depth (v + 1))
-  push (.allElim t.idx (t.depth - 1 - v)) t.depth t.hyps (φ.inst v)
+  push (.allElim t.idx (t.depth - 1 - v)) t.depth t.hyps (← inst φ v)
 
 def eqRefl (v : Nat) : M Thm := do push .eqRefl (← depth) [] (.eq v v)
 
 /-- From `x_i = x_j` and `φ[x_i]` conclude `φ[x_j]`; the hole of `φ` is its index 0. -/
 def eqSubst (φ : Formula) (i j : Nat) (e p : Thm) : M Thm := do
   let d ← depth
+  let φ ← share φ
   let ax ← push
-    (.eqSubst (φ.ren (liftRen (fun n => d - 1 - n))) (d - 1 - i) (d - 1 - j)) d []
-    (.imp (.eq i j) (.imp (φ.inst i) (φ.inst j)))
+    (.eqSubst (← rename (.index d) 1 φ) (d - 1 - i) (d - 1 - j)) d []
+    (.imp (.eq i j) (.imp (← inst φ i) (← inst φ j)))
   mp (← mp ax e) p
 
 /-! ### Derived connectives -/
@@ -334,7 +366,7 @@ partial def discharge (r : Formula) (t : Thm) : M Thm :=
 def exE (t : Thm) (k : Nat → Thm → M Thm) : M Thm := do
   let .imp (.all r) .bot := t.concl | throw "exE: not an existential"
   let x ← depth
-  let r := r.inst x
+  let r ← inst r x
   modify fun s => { s with depth := x + 1 }
   let b ← k x (← opened r)
   modify fun s => { s with depth := x }
@@ -355,26 +387,31 @@ def exE (t : Thm) (k : Nat → Thm → M Thm) : M Thm := do
   | .imp c .bot => impI c f
   | _ => dne (← impI (.neg g) f)
 
-/-- Remove all double negations. -/
-def stripDN : Formula → Formula
-  | .imp a b =>
-    match stripDN a, stripDN b with
-    | .imp φ .bot, .bot => φ
-    | a, b => .imp a b
-  | .all φ => .all (stripDN φ)
-  | φ => φ
+/-- Remove all double negations of a stored copy. -/
+def stripDN (f : Formula) : M Formula := do
+  if let some g := (← get).stripped[f]? then return g
+  let g ← match f with
+    | .imp a b => do
+      match ← stripDN a, ← stripDN b with
+      | .imp φ .bot, .bot => pure φ
+      | a, b => node (.imp a b)
+    | .all φ => do node (.all (← stripDN φ))
+    | φ => pure φ
+  modify fun s => { s with stripped := s.stripped.insert f g }
+  return g
 
 /-- From `t : φ`, prove `ψ`, which differs from `φ` only in double negations. The axioms use the
 standard abbreviations for `∃` and `∧`, the library the shorter `Formula.exs`. -/
 partial def dnConv (t : Thm) (ψ : Formula) : M Thm := do
+  let ψ ← share ψ
   if t.concl == ψ then return t
   let imp : M (Option Thm) := do
     let (.imp a b, .imp a' b') := (t.concl, ψ) | return none
-    unless stripDN a == stripDN a' && stripDN b == stripDN b' do return none
+    unless (← stripDN a) == (← stripDN a') && (← stripDN b) == (← stripDN b') do return none
     return some (← impI a' (← dnConv (← mp t (← dnConv (← hyp a') a)) b'))
   if let some r ← imp then return r
   match t.concl, ψ with
-  | .all _, .all b => allI fun x => do dnConv (← allE t x) (b.inst x)
+  | .all _, .all b => allI fun x => do dnConv (← allE t x) (← inst b x)
   | .imp (.imp _ .bot) .bot, ψ => dnConv (← dne t) ψ
   | _, .imp (.imp ψ .bot) .bot => intro (.neg ψ) fun h => do mp h (← dnConv t ψ)
   | φ, ψ => throw s!"dnConv: {repr φ}\n{repr ψ}"
