@@ -2,6 +2,7 @@ import Lean2ZFC.Source.Correspondence
 import Lean2ZFC.Source.Lower
 import Lean2ZFC.Source.Logic
 import Lean2ZFC.Cli
+import Lean2ZFC.IZF.Command
 
 /-!
 # Certifying named Lean theorems
@@ -9,9 +10,11 @@ import Lean2ZFC.Cli
     #zfc_certify Nat.zero_add
     #zfc_certify Nat.zero_add using classical with zfc
     #zfc_certify myTheorem using minimal to "proof.cert.json" "expected.json"
+    #zfc_certify myCertificate using izf with brouwer
 
 The bare command retains its classical ZF default. An explicit logic by
 itself selects propositional natural deduction without set axioms.
+`using izf` expects a named first-order certificate and checks it directly.
 -/
 
 namespace Lean2ZFC.Source
@@ -38,7 +41,7 @@ private def parseBackend (logic theory : Option Name) : Except String Backend :=
     | some `minimal => pure ND.Logic.minimal
     | some `intuitionistic => pure ND.Logic.intuitionistic
     | some `classical | none => pure ND.Logic.classical
-    | _ => throw "expected minimal, intuitionistic or classical"
+    | _ => throw "expected minimal, intuitionistic, classical or izf"
   let t ← match theory with
     | some `none => pure Theory.none
     | some `zf => pure Theory.zf
@@ -66,6 +69,9 @@ syntax (name := zfcCertify) "#zfc_certify " ident (" using " ident)? (" with " i
 
 elab_rules : command
   | `(#zfc_certify $id:ident $[using $logic:ident]? $[with $theory:ident]? $[to $file:str $expected:str]?) => do
+    if let some target := logic then
+      if target.getId == `izf then
+        return ← elabCommand (← `(#certify $id using $target $[with $theory]? $[to $file $expected]?))
     let backend ← match parseBackend (logic.map (·.getId)) (theory.map (·.getId)) with
       | .error e => throwErrorAt id "{e}"
       | .ok b => pure b

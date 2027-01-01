@@ -3,6 +3,7 @@
 This document specifies the implemented v0 fragment, its natural-number extension (6a), and
 the interface to named Lean declarations (5). Section 5 covers propositional logic. Section 6 covers the bounded family extensions (6b–7).
 The optional global correctness theorem (4) remains deferred.
+The experimental first-order intuitionistic calculus has a [separate specification](IZF.md).
 
 ---
 

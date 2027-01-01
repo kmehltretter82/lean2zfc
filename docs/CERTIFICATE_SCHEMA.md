@@ -1,7 +1,9 @@
 # Certificate formats
 
-The first-order format `lean2zfc.pzfc.v0` is unchanged. For logic without
-set axioms see [propositional natural deduction](#propositional-natural-deduction).
+The classical first-order format `lean2zfc.pzfc.v0` is unchanged.
+See [propositional natural deduction](#propositional-natural-deduction) for
+propositional proofs and [IZF replay](IZF.md#certificate-replay) for the
+experimental intuitionistic first-order format.
 
 Machine-readable schema: [`schema/pzfc-v0.schema.json`](../schema/pzfc-v0.schema.json).
 Lean serializer: `Lean2ZFC/PureZFC/Json.lean` (`certToJson`). The standalone validator

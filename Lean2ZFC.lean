@@ -1,4 +1,5 @@
 import Lean2ZFC.Basic
+import Lean2ZFC.IZF
 import Lean2ZFC.PureZFC.Syntax
 import Lean2ZFC.PureZFC.Axioms
 import Lean2ZFC.PureZFC.Cert

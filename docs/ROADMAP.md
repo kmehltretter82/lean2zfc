@@ -125,9 +125,14 @@ Minimal, intuitionistic and classical proofs with no set axioms use the
 [direct natural deduction checker](../Lean2ZFC/Logic.lean). Classical ZF and
 ZFC retain the first-order checker and the two Metamath exporters. The
 boundary tests exercise contradiction, explosion, excluded middle and Choice.
-A future constructive set theory needs primitive quantifiers, constructive
-axiom schemas and a new interpretation of data. Revisit IZF or CZF after
-first-order constructive proofs work without set axioms.
+
+The separate [IZF prototype](IZF.md) checks first-order intuitionistic proofs
+with or without set axioms. It includes a soundness proof for constant-domain
+Kripke semantics and four hand-written IZF proofs. An optional
+[`izf with brouwer`](IZF.md#izf-with-brouwer) target checks a fifth proof using
+weak continuity for numbers. Next, check set encodings of empty and unit
+types, then connect a small source language to the checker.
+The existing classical compiler and its data encoding remain unchanged.
 
 The arithmetic reader now handles multiplication instances, induction with
 fixed parameters and equality transport via `congrArg`. The table records

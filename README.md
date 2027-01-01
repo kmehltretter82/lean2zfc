@@ -2,7 +2,8 @@
 
 `lean2zfc` produces independently checkable proof certificates for a bounded
 fragment of Lean 4. Choose the logical rules and the set axioms separately.
-Both Lean and a standalone Python checker can replay the certificates.
+Both Lean and a standalone Python checker can replay propositional, ZF and
+ZFC certificates. An experimental [IZF checker](docs/IZF.md) runs in Lean.
 
 **[Roadmap status](docs/ROADMAP.md)** — Milestones 1–3, 5, 6a and 8 are
 complete. Milestones 6b–7 cover the bounded operations listed below.
@@ -10,7 +11,7 @@ The named Lean theorem `Nat.zero_add` takes 8,216 steps. Shared JSON stores
 the certificate in 952,426 bytes, compared with 185,962,182 bytes for the
 expanded format. The optional global `compile_sound` theorem remains deferred.
 
-## Choose a target
+## Choose a target for a named Lean theorem
 
 | Logical rules | No set axioms | ZF | ZFC |
 | --- | --- | --- | --- |
@@ -25,8 +26,7 @@ This option does not implement a translation of arbitrary `Classical.choice`.
 With no set axioms the checker handles propositional natural deduction. Minimal
 logic can derive `False` from a contradiction. Intuitionistic logic adds the rule
 that derives any proposition from `False`. Classical logic adds excluded middle.
-The first-order set encoding uses classical logic throughout. IZF and CZF would
-need a separate constructive interpretation.
+The compiler's first-order set encoding uses classical logic throughout.
 
 ```lean
 import Lean2ZFC
@@ -49,6 +49,40 @@ python3 validator/zfc_check.py artifacts/contra.json --logic minimal --theory no
 The Python checker reports the strongest rule used in the submitted propositional
 proof. A different proof of the same statement may use weaker rules.
 See [formats and replay](docs/CERTIFICATE_SCHEMA.md) for the trust boundary.
+
+## Check an intuitionistic set proof
+
+The [IZF prototype](docs/IZF.md) checks hand-written first-order proofs.
+For example, `outside` uses Separation to construct a set outside any given
+set. Run these commands from the project root.
+
+```sh
+~/.local/bin/leap build --wfail
+mkdir -p artifacts/izf
+scripts/lean2zfc izf emit outside artifacts/izf/outside.json artifacts/izf/outside.stmt.json
+scripts/lean2zfc izf check artifacts/izf/outside.json artifacts/izf/outside.stmt.json
+```
+
+For an audit, supply an independently reviewed statement. Emitting both
+files together tests replay. Translating named Lean theorems to IZF and
+independent Python replay of IZF proofs remain open.
+
+Use `#certify` or `#zfc_certify` on a named `IZF.Certificate`. Plain `izf`
+checks the standard set axioms. Add [`with brouwer`](docs/IZF.md#izf-with-brouwer)
+to permit weak continuity for numbers (WC-N).
+
+```lean
+import Lean2ZFC
+open Lean2ZFC.IZF
+
+def outsideSet : Certificate := (Examples.outside, Examples.outsideProof)
+#certify outsideSet using izf
+#certify Examples.finiteInput using izf with brouwer
+```
+
+`finiteInput` proves that at each input, a finite prefix fixes the output of
+a function from natural number sequences to natural numbers. The proof uses
+WC-N, so plain IZF replay rejects it. The extension adds no axiom to Lean.
 
 ## Translate classical logic
 

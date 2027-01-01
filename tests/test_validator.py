@@ -116,6 +116,64 @@ def run_named(commands):
         print(run.stdout.strip())
 
 
+def finite_input_statement():
+    """Spell out the intended theorem using names, independently of Lean's indices."""
+    def binary(op):
+        return lambda p, q: (op, p, q)
+
+    mem, eq, both, either, imp, each, some = map(
+        binary, ("mem", "eq", "conj", "disj", "imp", "all", "ex"))
+
+    def encode(term, scope=()):
+        if term == "bot":
+            return term
+        op, p, q = term
+        if op in ("all", "ex"):
+            return {op: {"body": encode(q, (p,) + scope)}}
+        if op in ("mem", "eq"):
+            return {op: {"i": scope.index(p), "j": scope.index(q)}}
+        return {op: {"p": encode(p, scope), "q": encode(q, scope)}}
+
+    def iff(p, q):
+        return both(imp(p, q), imp(q, p))
+
+    def inductive(w):
+        empty = each("x", imp(mem("x", "zero"), "bot"))
+        base = some("zero", both(mem("zero", w), empty))
+        succ = each("z", iff(mem("z", "s"), either(mem("z", "x"), eq("z", "x"))))
+        return both(base, each("x", imp(mem("x", w), some("s", both(mem("s", w), succ)))))
+
+    def pair(x, y):
+        singleton = each("u", iff(mem("u", "z"), eq("u", x)))
+        double = each("u", iff(mem("u", "z"), either(eq("u", x), eq("u", y))))
+        return each("z", iff(mem("z", "p"), either(singleton, double)))
+
+    def value(f, x, y):
+        return some("p", both(mem("p", f), pair(x, y)))
+
+    def number(x, body):
+        return some(x, both(mem(x, "w"), body))
+
+    def sequences(a, body):
+        pairs = each("p", imp(mem("p", a), number("x", number("y", pair("x", "y")))))
+        unique = each("t", imp(value(a, "x", "t"), eq("t", "y")))
+        total = each("x", imp(mem("x", "w"), number("y", both(value(a, "x", "y"), unique))))
+        return each(a, imp(both(pairs, total), body))
+
+    def unique_at(a):
+        return each("m", imp(value("F", a, "m"), eq("m", "n")))
+
+    subset = each("i", imp(mem("i", "w"), mem("i", "S")))
+    omega = both(inductive("w"), each("S", imp(inductive("S"), subset)))
+    total = sequences("a", number("n", value("F", "a", "n")))
+    unique = sequences("a", each("n", imp(value("F", "a", "n"), unique_at("a"))))
+    same = each("y", iff(value("a", "i", "y"), value("b", "i", "y")))
+    agree = each("i", imp(mem("i", "k"), same))
+    output = both(value("F", "b", "n"), unique_at("b"))
+    local = sequences("a", number("k", number("n", sequences("b", imp(agree, output)))))
+    return encode(each("F", each("w", imp(omega, imp(total, imp(unique, local))))))
+
+
 class Suite(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -147,6 +205,80 @@ class Suite(unittest.TestCase):
         ext = (self.dir / "ok-ext.json").read_text()
         self.assertTrue(python_verdict(ext, expect=zfc_check.AXIOMS["ext"]))
         self.assertFalse(python_verdict(ext, expect=zfc_check.AXIOMS["union"]))
+
+    def test_izf_cli(self):
+        cert = self.dir / "outside.izf.json"
+        stmt = self.dir / "outside.izf.stmt.json"
+        code, out = lean("izf", "emit", "outside", cert, stmt)
+        self.assertEqual(code, 0, out)
+        # Independently spell out ∀ A, ∃ B, B ∉ A.
+        body = {"imp": {"p": {"mem": {"i": 0, "j": 1}}, "q": "bot"}}
+        self.assertEqual(json.loads(stmt.read_text()), {"all": {"body": {"ex": {"body": body}}}})
+        code, out = lean("izf", "check", cert, stmt)
+        self.assertEqual(code, 0, out)
+        self.assertIn("ACCEPTED logic=intuitionistic theory=izf", out)
+        self.assertFalse(python_verdict(cert.read_text()))
+
+        def rejected(reason, *args):
+            code, out = lean(*args)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn("REJECTED: " + reason, out)
+
+        rejected("use izf check CERT STMT", "check", cert)
+        other = self.dir / "other.izf.stmt.json"
+        other.write_text(json.dumps("bot"))
+        rejected("certificate statement differs", "izf", "check", cert, other)
+        doc = json.loads(cert.read_text())
+        cert.write_text(json.dumps(dict(doc, logic="classical")))
+        rejected("malformed certificate or wrong theory", "izf", "check", cert, stmt)
+        cert.write_text(json.dumps(dict(doc, proof={"hyp": {"index": 0}})))
+        rejected("unbound hypothesis", "izf", "check", cert, stmt)
+
+    def test_izf_brouwer(self):
+        cert = self.dir / "finiteInput.json"
+        stmt = self.dir / "finiteInput.stmt.json"
+        named = self.dir / "named.json"
+        expected = self.dir / "named.stmt.json"
+        mode = ("izf", "with", "brouwer")
+
+        # Plain IZF must reject the proof before writing either output.
+        code, out = lean("izf", "emit", "finiteInput", cert, stmt)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("weak continuity requires izf with brouwer", out)
+        self.assertFalse(cert.exists() or stmt.exists())
+        code, out = lean(*mode, "emit", "finiteInput", cert, stmt)
+        self.assertEqual(code, 0, out)
+        run_named([
+            "import Lean2ZFC",
+            "open Lean2ZFC.IZF",
+            "def myTheorem : Certificate := Examples.finiteInput",
+            f'#certify myTheorem using izf with brouwer to "{named}" "{expected}"',
+            "#zfc_certify myTheorem using izf with brouwer",
+            "def baseProof : Certificate := (Examples.outside, Examples.outsideProof)",
+            "#certify baseProof using izf",
+            "/-- error: weak continuity requires izf with brouwer -/",
+            "#guard_msgs in",
+            "#zfc_certify myTheorem using izf",
+        ])
+        self.assertEqual(cert.read_bytes(), named.read_bytes())
+        self.assertEqual(stmt.read_bytes(), expected.read_bytes())
+        self.assertEqual(json.loads(stmt.read_text()), finite_input_statement())
+        doc = json.loads(cert.read_text())
+        self.assertEqual(doc["theory"], "izf+brouwer")
+        self.assertEqual(doc["logic"], "intuitionistic")
+        self.assertIn('"weakContinuity"', json.dumps(doc["proof"]))
+        self.assertFalse(python_verdict(cert.read_text()))
+        code, out = lean(*mode, "check", cert, expected)
+        self.assertEqual(code, 0, out)
+        self.assertIn("ACCEPTED logic=intuitionistic theory=izf+brouwer", out)
+
+        # Header and actual proof permissions are checked independently.
+        for label, reason in [("izf+brouwer", "malformed certificate or wrong theory"),
+                              ("izf", "weak continuity requires izf with brouwer")]:
+            cert.write_text(json.dumps(dict(doc, theory=label)))
+            code, out = lean("izf", "check", cert, expected)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn("REJECTED: " + reason, out)
 
     def test_logic_and_theory(self):
         targets = {

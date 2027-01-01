@@ -1,4 +1,5 @@
 import Lean2ZFC.Negative
+import Lean2ZFC.IZF.Cli
 import Lean2ZFC.Compile.Family
 import Lean2ZFC.PureZFC.Dag
 import Lean2ZFC.Compile.Compile
@@ -10,6 +11,8 @@ import Lean2ZFC.Compile.Showcase
 Run it with `scripts/lean2zfc ARGS…`:
 
     lean2zfc choice zfc OUT.json STMT.json   construct and check a bounded selector graph
+    lean2zfc izf [with brouwer] emit NAME OUT.json STMT.json   write a checked IZF example
+    lean2zfc izf [with brouwer] check CERT.json STMT.json      replay against a separate statement
     lean2zfc list                          names of the built-in showcase theorems
     lean2zfc emit NAME OUT.json [STMT.json]  certify a showcase theorem and write its certificate
     lean2zfc lemma NAME OUT.json           certificate of a set-theory library lemma
@@ -44,6 +47,8 @@ def checkFile (path : String) : IO String := do
     | .error e => return s!"REJECTED: {e}"
     | .ok doc => pure doc
   let fmt := (doc.getObjValAs? String "format").toOption
+  if fmt == some IZF.format then
+    return "REJECTED: use izf check CERT STMT or izf with brouwer check CERT STMT"
   if fmt == some ND.Negative.format then
     match ND.Negative.checkDocument doc with
     | .error e => return s!"REJECTED: {e}"
@@ -101,6 +106,7 @@ def suite : List (String × ChoicePolicy × Formula × ZFCCert) :=
 
 def run (args : List String) : IO UInt32 := do
   match args with
+  | "izf" :: rest => IZF.Cli.run rest
   | ["choice", "zfc", path, expected] =>
     if path == expected then IO.eprintln "expected two distinct paths"; return 2
     let p := Family.boundedChoice
@@ -155,7 +161,7 @@ def run (args : List String) : IO UInt32 := do
     IO.println s!"{suite.length} certificates"
     return 0
   | _ =>
-    IO.eprintln "usage: lean2zfc list | choice zfc OUT STMT | emit NAME OUT [STMT] | lemma NAME OUT | lemmas | check CERT… | suite DIR"
+    IO.eprintln "usage: lean2zfc list | izf … | choice zfc OUT STMT | emit NAME OUT [STMT] | lemma NAME OUT | lemmas | check CERT… | suite DIR"
     return 2
 
 end Lean2ZFC.Cli
