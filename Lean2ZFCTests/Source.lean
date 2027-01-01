@@ -26,6 +26,11 @@ theorem unitEq : () = () := rfl
 theorem select (a : Bool) : Bool.rec (motive := fun _ => Bool) a false false = a := rfl
 theorem recZero (a : Nat) : Nat.rec (motive := fun _ => Nat) a (fun _ x => Nat.succ x) 0 = a := rfl
 theorem otherAddition (x y : Nat) : @HAdd.hAdd Nat Nat Nat ⟨fun _ b => b⟩ x y = y := rfl
+theorem otherProduct (x y : Nat) : @HMul.hMul Nat Nat Nat ⟨fun a _ => a⟩ x y = x := rfl
+theorem rewriteForward (x y : Bool) (h : x = y) (hx : x = true) : y = true :=
+  Eq.mp (congrArg (fun b => b = true) h) hx
+theorem rewriteBackward (x y : Bool) (h : x = y) (hy : y = true) : x = true :=
+  Eq.mpr (congrArg (fun b => b = true) h) hy
 theorem viaLemma (n : Nat) : 0 + n = n := Nat.zero_add n
 theorem contradiction (b : Bool) (h : ¬ (b = true)) (e : b = true) : False := h e
 theorem specializeAll (h : ∀ b : Bool, b = true → True) : True := h true rfl
@@ -48,6 +53,7 @@ theorem native : (1 : Nat) = 1 := by native_decide
 -- Older kernels used this primitive. The pinned kernel creates a local
 -- axiom instead, exercised by the actual native_decide declaration above.
 #guard forbidden `Lean.ofReduceBool
+#guard forbidden `sorryAx
 
 def grow : (n : Nat) → (A : Type) → A → Nat
   | 0, _, _ => 0
@@ -75,13 +81,27 @@ private def reject (n : Name) (limits : Limits := {}) (budget : Option String :=
 
 #eval show MetaM Unit from do
   for n in [``specialized, ``binders, ``ex, ``flip, ``pair, ``iffSelf, ``absurd, ``contradiction,
-            ``specializeAll, ``useExists, ``useIff, ``boolCases, ``excluded,
+            ``specializeAll, ``useExists, ``useIff, ``boolCases, ``excluded, ``rewriteForward, ``rewriteBackward,
             ``different, ``unitEq, ``select, ``recZero, ``viaLemma, ``Nat.add_zero, ``Nat.add_succ] do
     discard <| positive n
   let (_, other) ← positive ``otherAddition
   unless other.statement.conclusion ==
       .all .nat (.all .nat (.eq .nat (.var 0) (.var 0))) do
     throwError "addition instance was ignored"
+  let (_, product) ← positive ``otherProduct
+  unless product.statement.conclusion ==
+      .all .nat (.all .nat (.eq .nat (.var 1) (.var 1))) do
+    throwError "multiplication instance was ignored"
+  -- The actual core declarations use fixed arguments to induction and
+  -- nested equality rewrites. Keep their large certificate runs separate.
+  for n in [``Nat.add_assoc, ``Nat.add_comm, ``Nat.succ_add, ``Nat.add_right_comm,
+            ``Nat.mul_zero, ``Nat.mul_succ, ``Nat.zero_mul, ``Nat.succ_mul, ``Nat.mul_comm] do
+    discard <| positive n
+  let (_, mul) ← positive ``Nat.mul_succ
+  let step : CoreTm := .lam .nat (.lam .nat (Showcase.add (.var 0) (.var 3)))
+  let expected : CoreTm := .lam .nat (.lam .nat (.natRec .nat .zero step (.var 0)))
+  unless (mul.statement.env.findConst "Nat.mul").map (·.body) == some expected do
+    throwError "multiplication must add the fixed factor to the recursive result"
   -- Bind the statement and the actual recursive body, including its IH index.
   for n in [``zero_add, ``Nat.zero_add] do
     let (_, r) ← positive n

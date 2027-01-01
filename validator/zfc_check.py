@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Standalone validator for `lean2zfc.pzfc.v0` certificates.
+"""Standalone validator for PureZFC and propositional natural deduction certificates.
 
 Implements docs/CERTIFICATE_SCHEMA.md. It shares no code with the Lean checker, uses only the
 Python standard library, and writes the ZF axioms down independently (with named binders).
 
-    zfc_check.py CERT.json [--policy zfOnly|zfc] [--expect-statement STMT.json]
+    zfc_check.py CERT.json [--logic LOGIC] [--theory none|zf|zfc] [--expect-statement STMT.json]
 
 Exit status: 0 accepted, 1 rejected, 2 usage or I/O error.
 
@@ -18,6 +18,7 @@ import json
 import sys
 
 FORMAT = "lean2zfc.pzfc.v0"
+DAG_FORMAT = "lean2zfc.pzfc.dag.v1"
 
 
 class Reject(Exception):
@@ -229,10 +230,66 @@ def _object(pairs):
     raise Reject(f"unknown formula kind {k!r}")
 
 
+def _expand_dag(doc):
+    """Resolve backwards references without expanding shared trees into copies."""
+    _, policy, statement, nodes, steps = _fields(doc, "format", "policy", "statement", "nodes", "steps")
+    if type(nodes) is not list or type(steps) is not list:
+        raise Reject("expected node and step arrays")
+    pool = []
+
+    def node(i):
+        if _idx(i, "formula reference") >= len(pool):
+            raise Reject("unknown or forward formula reference")
+        return pool[i]
+
+    def ref(i):
+        return node(i)[0]
+
+    for row in nodes:
+        if type(row) is not list or not row:
+            raise Reject("malformed formula table entry")
+        op, *args = row
+        height = 1
+        if op == "bot" and not args:
+            f = BOT
+        elif op in ("eq", "mem") and len(args) == 2:
+            f = _mk(op, _idx(args[0]), _idx(args[1]))
+        elif op == "all" and len(args) == 1:
+            child, h = node(args[0])
+            f, height = all_(child), h + 1
+        elif op == "imp" and len(args) == 2:
+            left, h = node(args[0])
+            right, k = node(args[1])
+            f, height = imp(left, right), max(h, k) + 1
+        else:
+            raise Reject("unknown formula table constructor or wrong arity")
+        if f.size > 4194304 or height > 512:
+            raise Reject("excessive formula expansion")
+        pool.append((f, height))
+
+    for step in steps:
+        rule, seq = _fields(step, "rule", "seq")
+        _, hyps, conclusion = _fields(seq, "depth", "hyps", "concl")
+        if type(hyps) is not list or type(rule) is not dict:
+            raise Reject("invalid shared step")
+        seq["hyps"] = [ref(h) for h in hyps]
+        seq["concl"] = ref(conclusion)
+        owner = rule.get("axiom", rule)
+        if type(owner) is not dict:
+            raise Reject("invalid axiom")
+        for field in ("phi", "psi"):
+            if field in owner:
+                owner[field] = ref(owner[field])
+    return dict(format=FORMAT, policy=policy, statement=ref(statement), steps=steps)
+
+
 def parse(text):
     try:
-        return json.loads(text, object_pairs_hook=_object)
-    except (json.JSONDecodeError, RecursionError) as e:
+        doc = json.loads(text, object_pairs_hook=_object)
+        if type(doc) is dict and doc.get("format") == DAG_FORMAT:
+            return _expand_dag(doc)
+        return doc
+    except (ValueError, RecursionError) as e:
         raise Reject(f"cannot parse JSON: {e}") from None
 
 
@@ -332,17 +389,161 @@ def _step(k, step, done, policy):
     return d, hyps, concl
 
 
-def check(doc, policy=None, expect=None):
+# Natural deduction has its own grammar. Never feed these propositions to the
+# classical encodings of conjunction and disjunction used by PureZFC.
+ND_FORMAT = "lean2zfc.nd.v1"
+GG_FORMAT = "lean2zfc.nd.gg.v1"
+LOGICS = ("minimal", "intuitionistic", "classical")
+
+
+def _tag(obj):
+    if type(obj) is not dict or len(obj) != 1:
+        raise Reject("expected a single tagged constructor")
+    return next(iter(obj.items()))
+
+
+def _prop(obj):
+    if obj in ("top", "bot"):
+        return obj
+    tag, body = _tag(obj)
+    if tag == "atom":
+        return tag, _idx(_fields(body, "i")[0])
+    if tag in ("imp", "conj", "disj"):
+        p, q = _fields(body, "p", "q")
+        return tag, _prop(p), _prop(q)
+    raise Reject("expected a propositional formula")
+
+
+def negative(p):
+    """Gentzen translation on the independently parsed formula tree."""
+    def negation(q):
+        return "imp", q, "bot"
+
+    if p in ("top", "bot"):
+        return p
+    if p[0] == "atom":
+        return negation(negation(p))
+    a, b = negative(p[1]), negative(p[2])
+    if p[0] == "disj":
+        return negation(("conj", negation(a), negation(b)))
+    return p[0], a, b
+
+
+def _natural_deduction(doc, logic, expect):
+    _, declared, theory, statement, proof = _fields(
+        doc, "format", "logic", "theory", "statement", "proof")
+    if declared not in LOGICS or theory != "none":
+        raise Reject("invalid logic or set axioms in natural deduction")
+    goal = _prop(statement)
+    if expect is not None and _prop(expect) != goal:
+        raise Reject("certificate proves a different statement than expected")
+    steps = 0
+    used = 0
+
+    def infer(d, ctx):
+        nonlocal steps, used
+        steps += 1
+        if d == "truth":
+            return "top"
+        tag, body = _tag(d)
+        if tag == "hyp":
+            i = _idx(_fields(body, "i")[0])
+            if i >= len(ctx):
+                raise Reject("unbound hypothesis")
+            return ctx[i]
+        if tag == "intro":
+            p, a = _fields(body, "p", "d")
+            p = _prop(p)
+            return "imp", p, infer(a, (p,) + ctx)
+        if tag == "mp":
+            f, x = _fields(body, "f", "x")
+            fn = infer(f, ctx)
+            if fn[0] != "imp" or fn[1] != infer(x, ctx):
+                raise Reject("implication premise mismatch")
+            return fn[2]
+        if tag == "pair":
+            a, b = _fields(body, "a", "b")
+            return "conj", infer(a, ctx), infer(b, ctx)
+        if tag in ("left", "right"):
+            pair = infer(_fields(body, "d")[0], ctx)
+            if pair[0] != "conj":
+                raise Reject("expected conjunction")
+            return pair[1 if tag == "left" else 2]
+        if tag == "inl":
+            q, a = _fields(body, "q", "d")
+            return "disj", infer(a, ctx), _prop(q)
+        if tag == "inr":
+            p, a = _fields(body, "p", "d")
+            return "disj", _prop(p), infer(a, ctx)
+        if tag == "cases":
+            x, l, r = _fields(body, "d", "l", "r")
+            disj, left, right = (infer(a, ctx) for a in (x, l, r))
+            if (disj[0] != "disj" or left[0] != "imp" or left[1] != disj[1]
+                    or right != ("imp", disj[2], left[2])):
+                raise Reject("case branches mismatch")
+            return left[2]
+        if tag == "explosion":
+            p, a = _fields(body, "p", "d")
+            if infer(a, ctx) != "bot":
+                raise Reject("expected falsity")
+            used = max(used, 1)
+            return _prop(p)
+        if tag == "em":
+            p = _prop(_fields(body, "p")[0])
+            used = 2
+            return "disj", p, ("imp", p, "bot")
+        raise Reject("unknown natural deduction rule")
+
+    try:
+        if infer(proof, ()) != goal:
+            raise Reject("proof does not derive the statement")
+    except RecursionError:
+        raise Reject("proof nested too deeply") from None
+    if used > LOGICS.index(declared) or (logic is not None and used > LOGICS.index(logic)):
+        raise Reject(f"proof uses {LOGICS[used]} rules beyond the allowed logic")
+    return {"logic": declared, "theory": theory, "rules_used": LOGICS[used], "steps": steps}
+
+
+def check(doc, policy=None, expect=None, *, logic=None, theory=None, source=None):
     """Raise Reject unless `doc` is an acceptable certificate. Returns statistics.
 
-    `policy` overrides the certificate's own policy field; `expect` is the statement it must have.
+    `logic` and `theory` bound the permitted rules. The legacy `policy` overrides the
+    PureZFC policy field. `expect` pins the statement.
     """
+    if logic is not None and logic not in LOGICS:
+        raise Reject("unknown logic")
+    if theory not in (None, "none", "zf", "zfc") or policy not in (None, "zfOnly", "zfc"):
+        raise Reject("unknown theory or policy")
+    if policy is not None and theory is not None:
+        raise Reject("specify either theory or policy")
+    if type(doc) is dict and doc.get("format") == GG_FORMAT:
+        _, declared, _, original, goal, _ = _fields(
+            doc, "format", "logic", "theory", "source", "statement", "proof")
+        if declared != "minimal":
+            raise Reject("negative translation requires a minimal proof")
+        if source is not None and _prop(source) != _prop(original):
+            raise Reject("wrong original statement")
+        if negative(_prop(original)) != _prop(goal):
+            raise Reject("incorrect negative translation")
+        target = dict(doc, format=ND_FORMAT)
+        del target["source"]
+        stats = check(target, policy, expect, logic=logic, theory=theory)
+        return dict(stats, translation="goedel-gentzen")
+    if source is not None:
+        raise Reject("expected a negative translation certificate")
+    if type(doc) is dict and doc.get("format") == ND_FORMAT:
+        if policy is not None or theory not in (None, "none"):
+            raise Reject("natural deduction has no set axioms")
+        return _natural_deduction(doc, logic, expect)
+    if logic not in (None, "classical") or theory == "none":
+        raise Reject("PureZFC requires classical logic with set axioms")
     fmt, own_policy, statement, steps = _fields(doc, "format", "policy", "statement", "steps")
     if fmt != FORMAT:
         raise Reject(f"unknown format {fmt!r}")
     if own_policy not in ("zfOnly", "zfc"):
         raise Reject(f"unknown policy {own_policy!r}")
-    policy = policy or own_policy
+    # An explicit theory can restrict a certificate, never upgrade its declaration.
+    policy = "zfOnly" if theory == "zf" else (policy or own_policy)
     if _fm(statement).bound != 0:
         raise Reject("statement is not closed")
     if expect is not None and statement is not expect:
@@ -359,21 +560,30 @@ def check(doc, policy=None, expect=None):
         size += seq[2].size + sum(h.size for h in seq[1])
     if done[-1] != (0, (), statement):
         raise Reject("last step is not the closed statement without hypotheses")
-    return {"policy": policy, "steps": len(steps), "formula_nodes": size,
+    return {"policy": policy, "logic": "classical", "theory": "zf" if policy == "zfOnly" else "zfc",
+            "choice_used": any(s["rule"]["op"] == "axiom" and s["rule"]["axiom"]["name"] == "choice"
+                               for s in steps), "steps": len(steps), "formula_nodes": size,
             "statement_nodes": statement.size}
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Check a lean2zfc PureZFC certificate.")
+    ap = argparse.ArgumentParser(description="Check a lean2zfc certificate.")
     ap.add_argument("cert")
+    ap.add_argument("--logic", choices=LOGICS, help="upper bound on logical rules")
+    ap.add_argument("--theory", choices=("none", "zf", "zfc"), help="select set axioms")
     ap.add_argument("--policy", choices=["zfOnly", "zfc"],
                     help="check under this policy instead of the one named in the certificate")
     ap.add_argument("--expect-statement", metavar="FILE",
                     help="JSON formula that the certificate must prove")
+    ap.add_argument("--expect-source", metavar="FILE", help="original formula before negative translation")
     args = ap.parse_args()
     try:
         with open(args.cert, encoding="utf-8") as fh:
             text = fh.read()
+        source_text = None
+        if args.expect_source:
+            with open(args.expect_source, encoding="utf-8") as fh:
+                source_text = fh.read()
         expect_text = None
         if args.expect_statement:
             with open(args.expect_statement, encoding="utf-8") as fh:
@@ -382,8 +592,13 @@ def main():
         print(f"error: {e}", file=sys.stderr)
         return 2
     try:
-        expect = _fm(parse(expect_text)) if expect_text is not None else None
-        stats = check(parse(text), args.policy, expect)
+        expect = parse(expect_text) if expect_text is not None else None
+        if expect_text is not None and expect is None:
+            raise Reject("expected a formula")
+        source = parse(source_text) if source_text is not None else None
+        if source_text is not None and source is None:
+            raise Reject("expected a source formula")
+        stats = check(parse(text), args.policy, expect, logic=args.logic, theory=args.theory, source=source)
     except Reject as e:
         print(f"REJECTED: {e}")
         return 1

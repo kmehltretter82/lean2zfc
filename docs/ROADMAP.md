@@ -2,11 +2,12 @@
 
 The first stage now certifies named Lean declarations through `Nat` and checks each proof independently.
 
-## Execution Order (revised 2026-12-31)
+## Execution Order (revised 2027-01-01)
 
-**Completed 1 → 2 → 3 → 6a → 5. The next step is a decision about 4, 6b–6d and 7.**
+**Completed 1 → 2 → 3 → 6a → 5 → 8 and the bounded slices of 6b–6d and 7.**
 
-Milestone numbers are stable identifiers.
+Milestone numbers are stable identifiers. [Milestone 8](#milestone-8)
+works independently of the set-theory compiler. Milestone 4 remains optional.
 
 - A global proof would show that valid core inputs always compile successfully.
   Individual outputs already go through the checked path in
@@ -78,7 +79,7 @@ occurrences use only 14,421 distinct subformulas**. The ratio of about 640 to 1
 measures repetition in formulas. A file would also need references, rules and
 context lists. The Python validator already shares formulas internally after parsing.
 
-**Recommendation.** Pause language expansion and the global compiler proof for one
+**Original recommendation after Milestone 5.** Pause language expansion and the global compiler proof for one
 compression experiment. The named induction proof leaves only **769,469 nodes (7.7%)**
 in the budget. Try sharing repeated formulas in a separate, versioned encoding. Keep
 the existing expanded checker as an oracle and measure both expanded and unique nodes,
@@ -89,6 +90,130 @@ conservative definitions if the expanded count remains the obstacle. Then use
 Milestone 4 remains valuable for a general interpretation theorem. The per-run
 guarantee already protects the current results. Stopping here preserves a working
 ZF-only slice with independently checked exports.
+
+---
+
+## Shared certificate results
+
+The builder interns repeated formulas as it constructs sequents. The optional
+[shared JSON format](CERTIFICATE_SCHEMA.md#shared-formulas) numbers formulas
+in child-before-parent order and preserves every proof step. The expected
+statement is a separate expanded formula. Both transports feed the same
+calculus. Use [the arithmetic driver](../scripts/arithmetic.lean) for the
+larger examples, outside the normal build.
+
+| Named theorem | Expanded nodes | Distinct sequent subformulas | Shared bytes |
+| --- | ---: | ---: | ---: |
+| `Nat.zero_add` | 9,230,531 | 14,421 | 952,426 |
+| `Nat.add_assoc` | 27,141,910 | 20,511 | 1,489,413 |
+| `Nat.add_comm` | 42,635,620 | 24,797 | 2,378,109 |
+| `Nat.mul_zero` | 15,825,745 | 15,631 | 985,503 |
+| `Nat.mul_succ` | 32,880,143 | 20,663 | 1,399,605 |
+| `Nat.mul_comm` | 330,960,909 | 73,150 | 7,794,642 |
+
+On the same machine, one Python check of the shared `Nat.zero_add` certificate
+against the original statement took 0.14 s and 34,865,152 bytes maximum RSS.
+The shared and expanded documents decoded to exactly the same statement,
+policy, rules and sequents. The shared file is 195 times smaller. The original 10 million
+expanded-node budget is unchanged. The table counts only subformulas of
+sequents, whereas the serialized pool also includes rule arguments.
+
+## Current Lean core experiments
+
+The command now separates propositional logic from the set-theory policy.
+Minimal, intuitionistic and classical proofs with no set axioms use the
+[direct natural deduction checker](../Lean2ZFC/Logic.lean). Classical ZF and
+ZFC retain the first-order checker and the two Metamath exporters. The
+boundary tests exercise contradiction, explosion, excluded middle and Choice.
+A future constructive set theory needs primitive quantifiers, constructive
+axiom schemas and a new interpretation of data. Revisit IZF or CZF after
+first-order constructive proofs work without set axioms.
+
+The arithmetic reader now handles multiplication instances, induction with
+fixed parameters and equality transport via `congrArg`. The table records
+in-memory ZF checks in Leap, without writing the expanded JSON.
+
+| Source theorem | Steps | Formula nodes | Leap |
+| --- | ---: | ---: | ---: |
+| `Nat.add_assoc` | 12,722 | 27,141,910 | 12.37 s |
+| `Nat.add_comm` | 21,096 | 42,635,620 | 19.39 s |
+| `Nat.mul_zero` | 8,352 | 15,825,745 | 7.75 s |
+| `Nat.mul_succ` | 11,855 | 32,880,143 | 13.82 s |
+
+All four exceed the original induction example's node budget. The first
+`Nat.mul_comm` run was interrupted under memory pressure. With sharing and
+specialization of quantified equalities at compound arguments, the new run
+finished in 270.81 s for 67,352 checked steps. Python checked all six shared
+files against the separately written goals. These runs certify the named
+theorems. They do not establish that the general compiler always succeeds.
+
+**Recommendation.** Keep the compact transport and the expanded cost metric.
+The time to build `Nat.mul_comm` makes reducing repeated conversion and
+substitution work a higher priority than adding more arithmetic examples.
+The high ratio of repeated subformulas explains the storage savings, while
+the compiler and Lean checker still traverse expanded formulas.
+
+---
+
+## Milestone 8
+
+### Gödel–Gentzen negative translation (implemented)
+
+[Negative.lean](../Lean2ZFC/Negative.lean) implements the translation for
+the [propositional calculus](../Lean2ZFC/Logic.lean). The four acceptance
+checks below run in the [Lean tests](../Lean2ZFCTests/Negative.lean) and
+[Python suite](../tests/test_validator.py).
+Given a checked classical derivation of `Γ ⊢ A`, generate a certificate for
+`N(Γ) ⊢ N(A)`, translating each assumption as well as the conclusion. Make this
+an explicit operation. Keep the original statement alongside the translated
+one so callers can distinguish direct proofs from translated proofs.
+
+1. Implement [Gentzen’s recursive translation](https://plato.stanford.edu/entries/logic-intuitionistic/).
+   Map each atom `P` to `¬¬P`, preserve `⊤` and `⊥`, and translate both sides
+   of `∧` and `→` recursively. Map `A ∨ B` to `¬(¬N(A) ∧ ¬N(B))`.
+2. Translate proof terms. Prove stability `¬¬N(A) → N(A)` and preservation of
+   derivability in Lean. Target minimal logic first and replay the resulting
+   proof under both minimal and intuitionistic rules, without set axioms.
+3. Test Peirce’s law `((P → Q) → P) → P`, excluded middle and explosion.
+   For explosion the expected translation is `⊥ → ¬¬P`. The
+   [countermodel](../Lean2ZFCTests/Minimal.lean) rules out the shortcut
+   `¬¬(⊥ → P)` in minimal logic. Include an open derivation to test the
+   translation of hypotheses.
+4. Have Lean and Python check each closed certificate against the independently
+   computed translated statement. Reject a changed goal, an untranslated
+   classical rule and any use of explosion in the minimal output.
+
+Extend the translation to quantifiers once the constructive checker supports
+first-order logic. Translating mathematical theories also requires justifying
+their translated axioms. To recover the original claim `A` in the target
+logic, require a separate checked proof of `N(A) → A`.
+
+---
+
+## Bounded family results (6b–7)
+
+Closed `Fin` types go through the full snapshot path. The other named examples
+use [the family reader](../Lean2ZFC/Source/Family.lean), which reads the typed
+operation and reconstructs its set proof. See [the scope of each operation](SPECIFICATION.md#6-bounded-families).
+Lean and Python both checked the following examples.
+
+| Operation | Steps | Expanded nodes | v0 bytes |
+| --- | ---: | ---: | ---: |
+| `Fin 0 → Bool` extensionality | 1,979 | 376,717 | 7,819,172 |
+| `Fin 3` reflexivity | 730 | 59,376 | 1,271,576 |
+| `stepFin` projection and graph | 1,505 | 169,896 | 3,593,137 |
+| `Fin.cast` projection | 44 | 943 | 26,442 |
+| `Vector.ofFn` indexing over Nat | 26 | 7,624 | 161,938 |
+| `Vector.replicate` indexing over Bool | 1,348 | 160,019 | 3,362,167 |
+| Vector over an external set | 28 | 8,284 | 174,620 |
+| Subtype projection | 33 | 1,684 | 41,044 |
+| Length of `List.ofFn` | 381 | 25,184 | 551,869 |
+| `Quot` soundness | 175 | 35,067 | 742,556 |
+| `Quotient` soundness | 178 | 38,729 | 824,363 |
+
+The additional ZFC example constructs a bounded selector in 1,934 steps,
+with 280,445 expanded nodes. Both checkers reject it under ZF. The family
+tests also cover missing premises, malformed scopes and an incorrect index.
 
 ---
 
@@ -138,10 +263,11 @@ Every milestone check must confirm that **all** of the following fail with the e
 | **4. Compiler Verification (Guarantee B)** *(deferred, optional)* | Prove all four relational invariants ($\exists!$ type, $\exists!$ value + membership, conversion equality, proposition truth) and `compile_sound` in Lean 4, for v0 plus whichever extensions exist by then | `compile_sound` checks in Lean 4 with **zero `sorry`s** and standard Lean kernel axioms only (`#print axioms compile_sound`) |
 | **5. Source Snapshot & Lowering (Guarantee C)** *(done)* | Implement canonical `SourceSnapshot` extractor, bounded `MetaM` specializer/lowerer for v0 and `Nat` (including `funext` replacement), verified `checkCorrespondence`, and `#zfc_certify` | End-to-end certification of named Lean `theorem` declarations; negative tests 4–5 (spoofing `True`, dropped premises, `PSet`, `ofReduceBool`, polymorphic recursion) all rejected |
 | **6a. `Nat`, Recursion & Induction** *(done)* | Extend `ZLeanCore` and `compile` with `Nat` ($\omega$), primitive $\omega$-recursion, and Peano induction, starting from hand-written `ZLeanCore` input | Passes the go / no-go test above: certify recursive `Nat.add` with its $\iota$-computation rules and an inductive proof of `∀ n : Nat, 0 + n = n` |
-| **6b. Indexed Family `Fin`** | Add `Fin n` ($\{k \in \omega \mid k \in n\}$) with proved set existence and fiber membership rules | Certify `∀ f g : Fin 0 → Bool, f = g` end-to-end in `PureZF` |
-| **6c. Dependent Functions & Transport** | Add `PiData (x : A) B(x)` and `castType` fiber-membership transport | Define `stepFin : (n : Nat) → Fin (n + 1)` (`n ↦ ⟨n, ...⟩`) and certify a concrete theorem (`∀ n : Nat, Fin.val (stepFin n) = n`, plus a `castType` transport theorem) |
-| **6d. Fixed-Carrier Vectors** | Represent length-indexed vectors initially as `Fin n → Bool` / `Fin n → Nat` using existing graph-function infrastructure | Certify dependent vector-indexing theorems and measure certificate step/formula growth |
-| **7. Modular Further Extensions** | Add individually with rejection tests (and `compile_sound` proofs if Milestone 4 has been done): pre-nex external set parameters, `Subtype`, `List`, `Quotient`/`Quot`, and set-bounded `Choice` (`policy = .zfc`) | Zero `sorry`s per extension; `ChoicePolicy` accurately separates `ZF` from `ZFC` certificates |
+| **6b. Indexed Family `Fin`** *(bounded slice done)* | Add `Fin n` ($\{k \in \omega \mid k \in n\}$) with proved set existence and fiber membership rules | Certify `∀ f g : Fin 0 → Bool, f = g` end-to-end in `PureZF` |
+| **6c. Dependent Functions & Transport** *(bounded slice done)* | Add `PiData (x : A) B(x)` and `castType` fiber-membership transport | Define `stepFin : (n : Nat) → Fin (n + 1)` (`n ↦ ⟨n, ...⟩`) and certify a concrete theorem (`∀ n : Nat, Fin.val (stepFin n) = n`, plus a `castType` transport theorem) |
+| **6d. Fixed-Carrier Vectors** *(bounded slice done)* | Represent length-indexed vectors initially as `Fin n → Bool` / `Fin n → Nat` using existing graph-function infrastructure | Certify dependent vector-indexing theorems and measure certificate step/formula growth |
+| **7. Modular Further Extensions** *(bounded slice done)* | Add individually with rejection tests (and `compile_sound` proofs if Milestone 4 has been done): pre-nex external set parameters, `Subtype`, `List`, `Quotient`/`Quot`, and set-bounded `Choice` (`policy = .zfc`) | Zero `sorry`s per extension; `ChoicePolicy` accurately separates `ZF` from `ZFC` certificates |
+| **[8. Gödel–Gentzen negative translation](#milestone-8)** *(done)* | Translate classical propositional derivations and their assumptions into minimal logic | Prove preservation in Lean and replay Peirce’s law, excluded middle and explosion in both checkers |
 
 ---
 
@@ -153,9 +279,9 @@ exporter proves the same statement against a pinned `set.mm` and audits the
 transitive dependencies. Both support ZF and opt-in ZFC. The three showcase
 theorems passed independent verification without Choice. A separate ZFC test
 exercises the Choice rule. The compressed Metamath proof for `Nat.zero_add`
-takes about 2.4 MB. Producing the input still requires the expanded v0 JSON.
+takes about 2.4 MB. The exporter accepts the shared format directly.
 
 ## Optional Future Directions
 
-- **Certified Definitional Extensions / Formula Interning:** Add conservative defined symbols (with explicit domain guards/defaulting and proof-level definition elimination) or formula DAG interning if serialized formula sizes warrant compression.
+- **Certified definitional extensions.** Investigate conservative definitions with explicit domain guards and proof-level elimination to reduce the expanded cost.
 - A direct Layer 2 exporter could reuse higher-level library results. A constructive `iset.mm` target would also need a suitable source calculus and translation.

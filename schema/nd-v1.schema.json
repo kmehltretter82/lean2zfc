@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lean2zfc propositional natural deduction (v1)",
+  "type": "object",
+  "required": ["format", "logic", "theory", "statement", "proof"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "enum": ["lean2zfc.nd.v1", "lean2zfc.nd.gg.v1"] },
+    "source": { "$ref": "#/$defs/formula" },
+    "logic": { "enum": ["minimal", "intuitionistic", "classical"] },
+    "theory": { "const": "none" },
+    "statement": { "$ref": "#/$defs/formula" },
+    "proof": { "$ref": "#/$defs/proof" }
+  },
+  "if": { "properties": { "format": { "const": "lean2zfc.nd.gg.v1" } } },
+  "then": { "required": ["source"], "properties": { "logic": { "const": "minimal" } } },
+  "else": { "not": { "required": ["source"] } },
+  "$defs": {
+    "index": { "type": "integer", "minimum": 0 },
+    "formula": {
+      "oneOf": [
+        { "enum": ["top", "bot"] },
+        {"type": "object","required": ["atom"],"additionalProperties": false,"properties": {
+            "atom": {"type": "object","required": ["i"],"additionalProperties": false,"properties": {"i": {"$ref": "#/$defs/index"}}}}},
+        {"type": "object","required": ["imp"],"additionalProperties": false,"properties": {
+            "imp": {"type": "object","required": ["p","q"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"},"q": {"$ref": "#/$defs/formula"}}}}},
+        {"type": "object","required": ["conj"],"additionalProperties": false,"properties": {
+            "conj": {"type": "object","required": ["p","q"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"},"q": {"$ref": "#/$defs/formula"}}}}},
+        {"type": "object","required": ["disj"],"additionalProperties": false,"properties": {
+            "disj": {"type": "object","required": ["p","q"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"},"q": {"$ref": "#/$defs/formula"}}}}}
+      ]
+    },
+    "proof": {
+      "oneOf": [
+        { "const": "truth" },
+        {"type": "object","required": ["hyp"],"additionalProperties": false,"properties": {
+            "hyp": {"type": "object","required": ["i"],"additionalProperties": false,"properties": {"i": {"$ref": "#/$defs/index"}}}}},
+        {"type": "object","required": ["intro"],"additionalProperties": false,"properties": {
+            "intro": {"type": "object","required": ["p","d"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"},"d": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["mp"],"additionalProperties": false,"properties": {
+            "mp": {"type": "object","required": ["f","x"],"additionalProperties": false,"properties": {"f": {"$ref": "#/$defs/proof"},"x": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["pair"],"additionalProperties": false,"properties": {
+            "pair": {"type": "object","required": ["a","b"],"additionalProperties": false,"properties": {"a": {"$ref": "#/$defs/proof"},"b": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["left"],"additionalProperties": false,"properties": {
+            "left": {"type": "object","required": ["d"],"additionalProperties": false,"properties": {"d": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["right"],"additionalProperties": false,"properties": {
+            "right": {"type": "object","required": ["d"],"additionalProperties": false,"properties": {"d": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["inl"],"additionalProperties": false,"properties": {
+            "inl": {"type": "object","required": ["q","d"],"additionalProperties": false,"properties": {"q": {"$ref": "#/$defs/formula"},"d": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["inr"],"additionalProperties": false,"properties": {
+            "inr": {"type": "object","required": ["p","d"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"},"d": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["cases"],"additionalProperties": false,"properties": {
+            "cases": {"type": "object","required": ["d","l","r"],"additionalProperties": false,"properties": {"d": {"$ref": "#/$defs/proof"},"l": {"$ref": "#/$defs/proof"},"r": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["explosion"],"additionalProperties": false,"properties": {
+            "explosion": {"type": "object","required": ["p","d"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"},"d": {"$ref": "#/$defs/proof"}}}}},
+        {"type": "object","required": ["em"],"additionalProperties": false,"properties": {
+            "em": {"type": "object","required": ["p"],"additionalProperties": false,"properties": {"p": {"$ref": "#/$defs/formula"}}}}}
+      ]
+    }
+  }
+}

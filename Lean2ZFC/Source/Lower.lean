@@ -22,6 +22,15 @@ private def eliminate (next : Recur) (c : Scope) (depth : Nat) (f x : Expr) :
   | .not p => return .notElim d (← next c x p depth)
   | _ => unsupported "proof application"
 
+/-- Prefer specializing the *conclusion* of a quantified equality when
+a compound data argument would otherwise be substituted throughout its
+induction proof. Variables and small constructors still inline directly. -/
+private def quantifiedEquality (ty : Expr) (arity : Nat) : Bool :=
+  match arity, ty.consumeMData with
+  | 0, t => t.isAppOfArity ``Eq 3
+  | k+1, .forallE _ dom b _ => (readTy? dom).isSome && quantifiedEquality b k
+  | _, _ => false
+
 private def rule (next : Recur) (c : Scope) (e : Expr) (goal : Option CoreProp)
     (depth : Nat) : Decode CoreDeriv := do
   let sub (x : Expr) (p : CoreProp) := next c x p depth
@@ -83,18 +92,42 @@ private def rule (next : Recur) (c : Scope) (e : Expr) (goal : Option CoreProp)
     let A ← readTy a
     let p ← motiveProp c A m
     return .existsElim (← sub d (.ex A p)) (← sub g (.all A (.imp p (← pr q).shift)))
-  | some ``Empty.elim, #[p, t] => return .emptyInd (← pr p) (← tm t)
+  | some ``Fin.elim0, #[p, t] | some ``Empty.elim, #[p, t] => return .emptyInd (← pr p) (← tm t)
   | some ``Empty.rec, #[m, t] => return .emptyInd (← pr (mkApp m t)) (← tm t)
   | some ``Bool.false_ne_true, #[] => return .boolNe
   | some ``Bool.casesOn, #[m, t, z, s] | some ``Bool.recOn, #[m, t, z, s] => boolCases m t z s
   | some ``Bool.rec, #[m, z, s, t] => boolCases m t z s
   | some ``Nat.rec, #[m, z, s, t] | some ``Nat.recAux, #[m, z, s, t] => induction m t z s
   | some ``Nat.recOn, #[m, t, z, s] => induction m t z s
-  | some ``Nat.brecOn, #[m, t, f] =>
-    let (z, b) ← recBranches f #[] depth
-    let p ← motiveProp c .nat m
+  | some ``Nat.brecOn, args =>
+    -- For a motive ∀ k, ∀ xs, P k xs, specialize the induction to the
+    -- arguments xs at this call. recBranches checks the IH uses the same xs.
+    unless args.size >= 3 do unsupported "partial proof recursor"
+    let extra := args.extract 3 args.size
+    let (z, b) ← recBranches args[2]! extra depth
+    let mut motive ← strip (readProp.underBinder args[0]!)
+    for arg in extra do
+      let .forallE _ ty body _ := motive | unsupported "expected a quantified induction motive"
+      discard <| readTy ty
+      motive ← strip (body.instantiate1 (arg.liftLooseBVars 0 1))
+    let p ← prop (c.variable .nat) motive
     let step ← next ((c.variable .nat).assume p) b p.substSucc (depth + 1)
-    return .natInd p (← sub z (p.subst0 .zero)) (.forallIntro .nat (.impIntro p step)) (← tm t)
+    return .natInd p (← sub z (p.subst0 .zero)) (.forallIntro .nat (.impIntro p step)) (← tm args[1]!)
+  | some ``Eq.mpr, #[_, _, he, v] | some ``Eq.mp, #[_, _, he, v] =>
+    -- Tactic rewrites use congrArg P h to transport a proof. Use the
+    -- original data equality h directly, without equality of propositions.
+    let he ← strip he
+    let he := if he.isAppOfArity ``id 2 then he.appArg! else he
+    let (some ``congrArg, #[a, _, x, y, m, h]) := (he.getAppFn.constName?, he.getAppArgs)
+      | unsupported "expected a rewrite by congrArg"
+    let A ← readTy a
+    let p ← motiveProp c A m
+    if e.isAppOf ``Eq.mp then return ← subst a x y h v p
+    let u ← tm x
+    let w ← tm y
+    let eq ← sub h (.eq A u w)
+    let rev := CoreDeriv.eqSubst A u w (.eq A (.var 0) u.shift) eq (.eqRefl A u)
+    return .eqSubst A w u p rev (← sub v (p.subst0 w))
   | some ``Eq.refl, #[a, t] | some ``rfl, #[a, t] =>
     let A ← readTy a
     let u ← tm t
@@ -138,6 +171,14 @@ private def rule (next : Recur) (c : Scope) (e : Expr) (goal : Option CoreProp)
       if n.isNone || n.any proofRule || [``Bool.casesOn, ``Bool.rec, ``Bool.recOn,
         ``Nat.rec, ``Nat.recOn, ``Nat.recAux, ``Eq.ndrec, ``Eq.rec].contains (n.getD .anonymous) then
         return ← eliminate next c depth f x
+    if let .const name [] := e.getAppFn then
+      let args := e.getAppArgs
+      if args.any (fun x => x.consumeMData.getAppNumArgs ≥ 2) then
+        if let some decl := (← get).source.definitions.find? (·.name == name) then
+          if decl.levelParams.isEmpty && quantifiedEquality decl.type args.size then
+            let (ty, v) ← specialize name [] #[] depth
+            let d ← next {} v (← prop {} ty) (depth + 1)
+            return ← args.foldlM (fun h x => return CoreDeriv.forallElim h (← tm x)) d
     next c (← delta e depth) goal (depth + 1)
 
 def readProof : Nat → Recur

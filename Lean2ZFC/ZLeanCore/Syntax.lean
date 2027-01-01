@@ -15,6 +15,7 @@ inductive CoreTy where
   | unit
   | bool
   | nat                                     -- since Milestone 6a
+  | fin (n : Nat)                           -- closed ordinal fiber
   | fn (A B : CoreTy)
   deriving DecidableEq, Repr
 

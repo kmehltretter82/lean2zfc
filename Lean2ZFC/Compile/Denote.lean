@@ -57,12 +57,18 @@ def CoreEnv.defs (E : CoreEnv) : Defs :=
 
 /-! ### Interpretation -/
 
+/-- The von Neumann ordinal n itself is the carrier of Fin n. -/
+def finSet : Nat → Nat → Formula
+  | 0, y => isEmpty y
+  | n + 1, y => exs 1 [finSet n 0, isSucc (y + 1) 0]
+
 /-- `Y` is the set interpreting the type `A`. -/
 def DenotesType : CoreTy → (Y : Nat) → Formula
   | .empty, Y => isEmpty Y
   | .unit, Y => isOne Y
   | .bool, Y => isTwo Y
   | .nat, Y => isOmega Y
+  | .fin n, Y => finSet n Y
   | .fn A B, Y => exs 2 [DenotesType A 1, DenotesType B 0, isFunSp 1 0 (Y + 2)]
 
 /-- `x` is an element of the set interpreting `A`. -/

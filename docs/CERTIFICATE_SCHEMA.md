@@ -1,4 +1,7 @@
-# `PureZFC` Certificate Format (`lean2zfc.pzfc.v0`)
+# Certificate formats
+
+The first-order format `lean2zfc.pzfc.v0` is unchanged. For logic without
+set axioms see [propositional natural deduction](#propositional-natural-deduction).
 
 Machine-readable schema: [`schema/pzfc-v0.schema.json`](../schema/pzfc-v0.schema.json).
 Lean serializer: `Lean2ZFC/PureZFC/Json.lean` (`certToJson`). The standalone validator
@@ -58,3 +61,77 @@ Schema side conditions at depth `d` (checked on De Bruijn indices):
 
 Axiom formulas are fixed by `Lean2ZFC/PureZFC/Axioms.lean`; the Python validator must embed the same
 formulas (cross-checked by comparing serialized axiom certificates in Milestone 2).
+
+## Propositional natural deduction
+
+The [v1 schema](../schema/nd-v1.schema.json) specifies the exact fields.
+Here is the minimal proof of `P → P`.
+
+```json
+{
+  "format": "lean2zfc.nd.v1",
+  "logic": "minimal",
+  "theory": "none",
+  "statement": {"imp":{"p":{"atom":{"i":0}},"q":{"atom":{"i":0}}}},
+  "proof": {"intro":{"p":{"atom":{"i":0}},"d":{"hyp":{"i":0}}}}
+}
+```
+
+Each constructor with fields is a single-key object. The fieldless constructors
+are strings. Formulas are `"top"`, `"bot"`, `atom(i)`, `imp(p,q)`, `conj(p,q)` and
+`disj(p,q)`. Atom numbers start at zero in parameter order. Hypothesis numbers
+start at zero at the innermost introduction and never refer to atoms.
+
+| Constructor and fields | Inference under the current hypotheses |
+| --- | --- |
+| `hyp(i)` | Retrieve hypothesis i, rejecting out-of-range indices |
+| `"truth"` | Derive ⊤ |
+| `intro(p,d)` | If d derives q with p prepended to the context, derive p → q |
+| `mp(f,x)` | From p → q and p derive q |
+| `pair(a,b)` | From p and q derive p ∧ q |
+| `left(d)`, `right(d)` | Project a conjunct |
+| `inl(q,d)`, `inr(p,d)` | Introduce p ∨ q from the proven side d |
+| `cases(d,l,r)` | From p ∨ q, p → s and q → s derive s |
+| `explosion(p,d)` | From ⊥ derive p in intuitionistic or classical logic |
+| `em(p)` | Derive p ∨ (p → ⊥) in classical logic |
+
+Start at the empty context and require exact equality with the statement.
+The Python options `--logic` and `--theory` constrain the certificate's permissions.
+A proof must respect its declared rules as well as any stricter limit. The older
+`--policy` option explicitly overrides a PureZFC policy and cannot be combined
+with `--theory`. Always supply an independently obtained `--expect-statement`
+when checking a claim about a specific theorem. The Metamath exporters accept
+only PureZFC documents.
+
+### Gödel–Gentzen certificates
+
+`lean2zfc.nd.gg.v1` adds a required `source` formula to the natural deduction
+document. `logic` must be `minimal`, `theory` must be `none`. The two checkers
+recompute the [translation](SPECIFICATION.md#54-negative-translation) of
+`source` and compare it with `statement` before accepting the target proof.
+The source formula is metadata, never a premise. The translation is not
+injective, so pin both formulas if the original claim matters. For example
+`P ∨ Q` and `¬(¬P ∧ ¬Q)` have the same translation.
+Use `--expect-source` and `--expect-statement`. The document does not attest
+to the provenance of the Lean declaration or carry the classical derivation.
+
+## Shared formulas
+
+The [DAG schema](../schema/pzfc-dag-v1.schema.json) describes the alternative
+`lean2zfc.pzfc.dag.v1` transport. The top-level object adds a `nodes` array.
+Every formula slot in v0 becomes a zero-based integer into that table,
+including `statement`, hypotheses, conclusions, rule arguments and schema
+parameters. An expected statement file is still a standalone v0 formula.
+
+| Table row | Interpretation |
+| --- | --- |
+| `["bot"]` | Falsity |
+| `["mem",i,j]`, `["eq",i,j]` | Variable indices i and j |
+| `["imp",a,b]` | Implication between earlier rows a and b |
+| `["all",a]` | Universal quantification over earlier row a |
+
+Both readers reject unknown or forward references. They bound the expansion
+of any one row to 4,194,304 formula nodes and height 512 before recursive
+checking. These are resource guards for shared input. The existing calculus,
+theory policy and expanded node metric are unchanged. Reuse never relaxes
+the requirement to check each occurrence at the actual sequent depth.

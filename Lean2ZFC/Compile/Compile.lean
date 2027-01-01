@@ -88,30 +88,6 @@ def withVar (c : Ctx) (A : CoreTy) (x : Nat) (k : Ctx → M Thm) : M Thm := do
   let r ← k (c.push A x (← hyp mem))
   if r.hyps.contains mem then mp (← impI mem r) (← memOfGuard c A x) else return r
 
-/-- Fix sets for the given types, which must be listed after their components. -/
-def withTypes (c : Ctx) : List CoreTy → (Ctx → M Thm) → M Thm
-  | [], k => k c
-  | A :: As, k =>
-    if (c.types.lookup A).isSome then withTypes c As k else do
-      let base (ex uniq : String) : M Thm := do
-        exE (← use ex [] [] []) fun Y h => do
-          let u ← allI fun Y' => do
-            let φ := DenotesType A Y'
-            impI φ (← use uniq [] [Y, Y'] [h, ← hyp φ])
-          withTypes { c with types := (A, ⟨Y, h, u, h⟩) :: c.types } As k
-      match A with
-      | .empty => base "empt_ex" "empt_uniq"
-      | .unit => base "one_ex" "one_uniq"
-      | .bool => base "two_ex" "two_uniq"
-      | .nat => base "omega_ex" "omega_uniq"
-      | .fn B C => do
-        let b ← c.ty B
-        let d ← c.ty C
-        exE (← use "funSp_ex" [] [b.set, d.set] []) fun F h => do
-          let den ← use "fn_den" [typePred B, typePred C] [b.set, d.set, F] [b.den, d.den, h]
-          let uniq ← use "fn_uniq" [typePred B, typePred C] [b.set, d.set, F] [b.uniq, d.uniq, h]
-          withTypes { c with types := (A, ⟨F, den, uniq, h⟩) :: c.types } As k
-
 /-! ### Values of terms -/
 
 /-- The sets for `Nat`, `C`, `C → C`, `Nat → C → C`, and the shapes of all but the second. -/
@@ -161,8 +137,8 @@ partial def value' (c : Ctx) : CoreTm → M (CoreTy × Thm)
     let some (A, x, mem) := c.vars[i]? | throw s!"compile: unbound variable {i}"
     return (A, ← use "var_val" [] [x, (← c.ty A).set] [mem])
   | .emptyElim C t => do
-    let (_, h) ← value c t
-    let e ← c.ty .empty
+    let (A, h) ← value c t
+    let e ← c.ty A
     return (C, ← use "elim_val" [valPred c t] [e.set, (← c.ty C).set] [e.shape, h])
   | .unit => do
     let i ← c.ty .unit
@@ -210,6 +186,34 @@ partial def value' (c : Ctx) : CoreTm → M (CoreTy × Thm)
   | .const n => throw s!"compile: constant {n} was not unfolded"
 
 end
+
+/-- Fix sets for the given types, which must be listed after their components. -/
+def withTypes (c : Ctx) : List CoreTy → (Ctx → M Thm) → M Thm
+  | [], k => k c
+  | A :: As, k =>
+    if (c.types.lookup A).isSome then withTypes c As k else do
+      let base (ex uniq : String) : M Thm := do
+        exE (← use ex [] [] []) fun Y h => do
+          let u ← allI fun Y' => do
+            let φ := DenotesType A Y'
+            impI φ (← use uniq [] [Y, Y'] [h, ← hyp φ])
+          withTypes { c with types := (A, ⟨Y, h, u, h⟩) :: c.types } As k
+      match A with
+      | .empty | .fin 0 => base "empt_ex" "empt_uniq"
+      | .fin (n+1) => do
+        let (_, val) ← value c (Nat.repeat CoreTm.succ (n+1) .zero)
+        openVal val fun Y den _ uniq =>
+          withTypes { c with types := (A, ⟨Y, den, uniq, den⟩) :: c.types } As k
+      | .unit => base "one_ex" "one_uniq"
+      | .bool => base "two_ex" "two_uniq"
+      | .nat => base "omega_ex" "omega_uniq"
+      | .fn B C => do
+        let b ← c.ty B
+        let d ← c.ty C
+        exE (← use "funSp_ex" [] [b.set, d.set] []) fun F h => do
+          let den ← use "fn_den" [typePred B, typePred C] [b.set, d.set, F] [b.den, d.den, h]
+          let uniq ← use "fn_uniq" [typePred B, typePred C] [b.set, d.set, F] [b.uniq, d.uniq, h]
+          withTypes { c with types := (A, ⟨F, den, uniq, h⟩) :: c.types } As k
 
 /-! ### Congruence -/
 
@@ -436,6 +440,7 @@ def CoreDeriv.types (Γ : List CoreTy) : CoreDeriv → List CoreTy
 
 /-- `A` and its components, components first. -/
 def CoreTy.closure : CoreTy → List CoreTy
+  | .fin (n+1) => [.nat, .fin (n+1)]
   | .fn A B => A.closure ++ B.closure ++ [.fn A B]
   | A => [A]
 
@@ -513,6 +518,10 @@ partial def deriv (c : Ctx) (d : CoreDeriv) : M (CoreProp × Thm) := do
     return (φ, t)
   | .forallElim d u =>
     let (.all _ φ, h) ← deriv c d | bad "forallElim"
+    if let .var i := u then
+      let some (A, x, mem) := c.vars[i]? | bad "forallElim variable"
+      let guardProof ← mp (← andR (← guardAt c A x)) mem
+      return (φ.subst0 u, ← mp (← allE h x) guardProof)
     let t ← withValue c u fun A a mem leaf => do
       let r ← mp (← allE h a) (← mp (← andR (← guardAt c A a)) mem)
       labelled "congr" <| congr leaf r (truth (φ.subst0 u))

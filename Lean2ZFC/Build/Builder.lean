@@ -68,6 +68,12 @@ structure State where
   depth : Nat := 0
   /-- Sequents proved so far; proving one again costs nothing. -/
   memo : Std.HashMap (Nat × List Formula × Formula) Nat := {}
+  /-- Avoid replaying an entire instantiated schema just to rediscover
+  already memoized steps. Keys include the depth and every premise. -/
+  instances : Std.HashMap (String × Nat × List (Nat × Formula) × List Nat × List Nat) Thm := {}
+  /-- Reuse subtrees across the stored name representation and indexed
+  certificate sequents. The independent checker still sees ordinary formulas. -/
+  formulas : Std.HashMap Formula Formula := {}
   /-- Closed library lemmas proved so far, by name. -/
   closed : Std.HashMap String Thm := {}
   /-- The two halves of conjunctions built by `andI`, so that taking them apart is free. -/
@@ -87,12 +93,23 @@ abbrev M := StateT State (Except String)
 
 /-! ### Primitive steps -/
 
+private def share (f : Formula) : M Formula := do
+  if let some g := (← get).formulas[f]? then return g
+  let g ← match f with
+    | .imp a b => pure (Formula.imp (← share a) (← share b))
+    | .all a => pure (Formula.all (← share a))
+    | _ => pure f
+  modify fun s => { s with formulas := s.formulas.insert g g }
+  return g
+
 private def push (rule : Rule) (depth : Nat) (hyps : List Formula) (concl : Formula) : M Thm := do
-  let s ← get
+  let concl ← share concl
+  let hyps ← hyps.mapM share
   let key := (depth, hyps, concl)
-  if let some idx := s.memo[key]? then return ⟨depth, hyps, concl, idx⟩
-  let idx := s.steps.size
-  let seq : Sequent := ⟨depth, hyps.map (·.toIndex depth), concl.toIndex depth⟩
+  if let some idx := (← get).memo[key]? then return ⟨depth, hyps, concl, idx⟩
+  let idx := (← get).steps.size
+  let indexed (p : Formula) := share (p.toIndex depth)
+  let seq : Sequent := ⟨depth, ← hyps.mapM indexed, ← indexed concl⟩
   let nodes := concl.size + (hyps.map Formula.size).sum
   modify fun s => { s with
     steps := s.steps.push ⟨rule, seq⟩

@@ -1,8 +1,8 @@
-# Technical Specification (v0 and natural numbers)
+# Technical Specification
 
 This document specifies the implemented v0 fragment, its natural-number extension (6a), and
-the interface to named Lean declarations (5). The global correctness theorem (4) and
-dependent extensions (6b–7) remain objectives.
+the interface to named Lean declarations (5). Section 5 covers propositional logic. Section 6 covers the bounded family extensions (6b–7).
+The optional global correctness theorem (4) remains deferred.
 
 ---
 
@@ -141,7 +141,7 @@ CoreDeriv d, e    ::= hyp h
                     | thmRef name
 ```
 
-### 2.3 Future Extensions (Milestones 6b–7)
+### 2.3 Design for general dependent types (see §6 for the implemented slice)
 
 - **Type-Directed Proof Erasure (when propositions enter value positions, e.g. `Subtype`):**
   Propositions `φ` have truth formula $\tau_{\text{prop}}(\varphi)$ and, when needed as a set carrier, $\llbracket \varphi \rrbracket_{\text{prop}} = \{z \in \{\emptyset\} \mid \tau_{\text{prop}}(\varphi)\}$. Proof terms erase in value positions to $\emptyset$. Proposition-valued `Forall A φ` and data-valued `PiData A B` remain distinct AST nodes.
@@ -268,10 +268,12 @@ reader. The supported statements are closed. A polymorphic helper is instantiate
 with the actual call-site levels. For example, `@id.{1} Nat n` specializes at level 1.
 The reader tracks leading type arguments, separates data and hypothesis indices,
 reduces administrative lets, matchers and projections, and preserves named
-monomorphic data definitions. It projects the actual addition and numeral instances.
+monomorphic data definitions. It projects the actual addition, multiplication and numeral instances.
 For the supported `Nat.brecOn` form, it opens both constructor branches and allows
 only the immediate recursive result at the same extra parameters. Other access to
-the history is rejected.
+the history is rejected. In proofs, a fixed parameter is lifted under the induction
+binder before applying the motive. For rewrites of the form `Eq.mp` or `Eq.mpr`
+with `congrArg`, the lowerer uses the original data equality and core substitution.
 
 | Limit | Default | Scope |
 | :--- | ---: | :--- |
@@ -306,13 +308,146 @@ from the snapshot. `checkCorrespondence_sound` proves that acceptance implies
 and bodies), empty external contexts, and equality of the entire core proposition.
 All parameters and premises occur inside that proposition.
 
-`#zfc_certify` uses `certifySource` under `zfOnly`. The theorem `certifySource_sound`
+For set theories, `#zfc_certify` uses `certifySource` under the requested policy
+(default `zfOnly`). The theorem `certifySource_sound`
 combines this result with `certify_sound`. For any accepted candidate, the output
 statement is the closed translation of the snapshot reading and is derivable in
-pure ZF. The result is relative to the extracted snapshot and the chosen structural
+the selected theory. The result is relative to the extracted snapshot and the chosen structural
 and relational readings. Extraction from the environment, the adequacy of these
 readings as interpretations of Lean, file I/O and the independent Python checker
 remain review boundaries. There is no general proof that every Lean proof lowers.
+
+---
+
+## 5. Logic and set axioms
+
+The source command takes optional `using LOGIC`, `with THEORY` and `to CERT STMT`
+clauses in that order. The default logic is classical. Omitting both selectors
+preserves the ZF default. An explicit logic without a theory selects `none`.
+[Command.lean](../Lean2ZFC/Source/Command.lean) accepts five pairs. All three
+logics support `none`. Only classical logic supports `zf` and `zfc`. Unknown names
+and unsupported pairs are errors. No automatic fallback occurs.
+
+### 5.1 Propositional fragment
+
+[Source/Logic.lean](../Lean2ZFC/Source/Logic.lean) reads the target type in the
+same dependency-checked snapshot. Leading `P : Prop` binders become schematic
+atoms in declaration order. The remaining nondependent arrows are implication.
+Negation is implication to falsity. Equivalence is the conjunction of the two
+implications. Conjunction and disjunction are primitive. Predicate quantifiers,
+dependent premises, data and set membership are outside this fragment.
+
+The reader computes the goal from the type before reconstructing the proof.
+It reduces administrative redexes and can unfold bounded helpers. A proof
+application becomes modus ponens. The output must match the entire goal with
+no open hypotheses. This certifies the reconstructed derivation. It makes no
+claim that every dependency of the original Lean proof uses the same logic.
+
+### 5.2 Proof-producing replay
+
+[Logic.lean](../Lean2ZFC/Logic.lean) defines `ND.Derives m Γ p`. Its cases are
+the rules in the [ND certificate format](CERTIFICATE_SCHEMA.md#propositional-natural-deduction).
+The minimal rules have no elimination rule for falsity. Explosion requires
+`m ≠ .minimal`. Excluded middle requires `m = .classical`. There is no set axiom
+constructor. `ND.infer` computes a formula paired with evidence for that judgement.
+`ND.check m p d` returns a lifted proof of `ND.Derives m [] p` on success.
+The snapshot, structural reading, file exchange and Python implementation
+remain review boundaries. The set-theory correspondence theorem in §4.2
+applies only to the set backends.
+
+### 5.3 Double negation
+
+[Logic tests](../Lean2ZFCTests/Logic.lean) certify `P → ¬¬P`,
+`¬¬(P ∨ ¬P)` and `¬¬(¬P) → ¬P` in minimal logic.
+The first implication needs a proof of P as input. The second leaves both
+alternatives inside the disjunction. The third applies when the statement is
+already a negation.
+
+[Glivenko's theorem](https://plato.stanford.edu/entries/logic-intuitionistic/)
+transfers classical propositional theorems to intuitionistic proofs of their
+double negations. The analogous general claim for minimal logic fails.
+[Minimal.lean](../Lean2ZFCTests/Minimal.lean) proves this for our calculus
+using two worlds. The later world forces ⊥ and neither world forces the atom P.
+Consequently neither world forces ⊥ → P. The root forces ¬(⊥ → P) and fails to
+force ¬¬(⊥ → P). This is a proof of nonderivability, stronger than rejecting a
+particular proof term.
+
+---
+
+### 5.4 Negative translation
+
+[Negative.lean](../Lean2ZFC/Negative.lean) maps atoms to their double negations,
+preserves ⊤ and ⊥, translates both children of implication and conjunction,
+and sends `P ∨ Q` to `¬(¬N(P) ∧ ¬N(Q))`. The hypotheses of an open derivation
+are mapped in order. `Negative.stable` proves stability of each translated
+formula. `Negative.preservation` proves that a classical derivation yields a
+minimal derivation of the translated sequent. Case analysis uses stability of
+the result. Explosion into a stable result follows by introducing its double
+negation. No proof in the image needs the explosion or excluded-middle rule.
+
+`#zfc_negative` checks the reconstructed classical term, expands the special
+rules using typed combinators and checks the concrete output again in minimal
+and intuitionistic logic. The preservation theorem is about derivability.
+The emitted term and serialization are checked per run. See the
+[proof format](CERTIFICATE_SCHEMA.md#gödelgentzen-certificates).
+
+Axiom audits of these Lean metatheorems are distinct from audits of the
+certificate. On the pinned toolchain `#print axioms` reports `propext` for
+`Negative.stable` and also `Quot.sound` for `Negative.preservation`. Neither
+is a rule of the target derivation. Similarly, Lean’s proof of
+`checkZFC_sound` uses `Classical.choice`, while a certificate checked under
+`zfOnly` may not use the set-theoretic Choice axiom.
+
+## 6. Bounded families
+
+The simple core adds a distinct type `fin n` for closed ordinals. The reader
+accepts standard numeral instances up to 512 and `Nat.zero`. The carrier of
+`Fin n` is the von Neumann ordinal n, obtained from the same successor predicate
+as `Nat`. Only `Fin 0` and `Empty` admit empty elimination. Their core types
+remain distinct. The normal snapshot and proof reconstruction path applies.
+
+[Family.lean](../Lean2ZFC/Compile/Family.lean) provides a separate language
+of bounded operations for variable indices. `Problem` records a finite telescope
+of set names, premises and an operation. It checks free names before index
+conversion. A unary predicate uses argument slot 0, a binary predicate slots 0
+and 1, followed by the outer variables. Each operation has an independently
+defined target formula. The compiler instantiates [library proofs](../Lean2ZFC/ZF/Families.lean)
+and must discharge the exact required premises. `Family.certify` returns the
+certificate together with evidence of acceptance for `Problem.statement`.
+`Family.sound` then yields derivability in the selected theory.
+
+| Operation | Representation and checked obligation |
+| --- | --- |
+| `fin` | With N = ω and n ∈ N, prove existence of the set of members of N belonging to n by induction. |
+| `piData`, `lambda`, `apply` | Separate the graphs f in Bᴬ with R(x,f(x)) for every x ∈ A. A total, single-valued relation into B satisfying R gives such a graph. Application supplies its unique value with the required fiber property. |
+| `stepFin` | For n ∈ ω, construct the identity graph on ω. Each output x belongs to the successor of x. The graph takes n to n. |
+| `castType` | Substitute n = m into x ∈ n to prove x ∈ m and unchanged value. |
+| `get`, `replicate` | A vector of length n over A is a function graph on n. `ofFn` preserves the graph. Indexing requires i ∈ n. Replication constructs the constant graph and proves its value at i. |
+| `subtype` | Separate the elements satisfying the predicate. Erase the proof field and retain the element and its membership proof. |
+| `list`, `lengthOfFn` | A list is an ordered pair of length and vector. Bound the graphs by the powerset of ω × A. The first projection of the pair is unique. |
+| `quotient`, `quotSound` | Replacement collects the classes. For an arbitrary relation, two elements are equivalent when they agree on every invariant subset. Related inputs have the same class. |
+| `choice` | Tag the elements of each member of F by their source set. Disjoint-family Choice supplies a transversal. Untag to construct a selector graph with outputs in the union. Only ZFC permits this rule. |
+
+### 6.1 Source boundary
+
+[The family command](../Lean2ZFC/Source/Family.lean) re-proves supported
+operation laws from the types of named Lean theorems. It reads a leading
+block of external set, predicate, relation or setoid parameters and then
+data and proof binders. It checks the actual operands, bound, projection,
+relation and right-hand side. It inspects the body of the finite constructor
+used for `stepFin`. The external set parameters range over individual sets,
+without an internal universe. Predicates are represented by sets and relations
+by sets of ordered pairs. Setoids additionally require the equivalence laws
+on the carrier. The command quantifies over a set representing ω and, when
+used, the Boolean carrier, with their defining guards.
+
+This path is limited to the [tested operation forms](../Lean2ZFCTests/Family.lean).
+It synthesizes a ZF derivation from the operation's specification. It does
+not traverse the original theorem proof, validate a general Lean elaborator,
+or implement arbitrary dependent pattern matching. The source reader and
+adequacy of the representations are review boundaries. The theorem in §4.2
+applies to the simple core. Set-bounded Choice is available separately through
+`scripts/lean2zfc choice zfc OUT STMT`. There is no global choice function.
 
 ---
 

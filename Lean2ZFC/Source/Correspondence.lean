@@ -62,9 +62,9 @@ theorem checkCorrespondence_sound {s : SourceSnapshot} {name : Name} {E : CoreEn
 /-- Accept a candidate only after replaying the source reading, all core checks
 and the target checker. A compiler failure produces no certificate. -/
 def certifySource (s : SourceSnapshot) (name : Name) (r : Statement) (d : CoreDeriv)
-    (limits : Limits := {}) : Except String Output :=
+    (limits : Limits := {}) (policy : ChoicePolicy := .zfOnly) : Except String Output :=
   if checkCorrespondence s name r.env [] [] r.conclusion limits then
-    certify .zfOnly r.env [] [] d r.conclusion
+    certify policy r.env [] [] d r.conclusion
   else .error "source statement or definitions do not match"
 
 private theorem accepted {x : Except String Output} {o : Output} :
@@ -76,13 +76,13 @@ private theorem accepted {x : Except String Output} {o : Output} :
 /-- The result concerns the canonical reading of the snapshot, independently of
 which candidate or derivation the lowerer supplied. -/
 theorem certifySource_sound {s : SourceSnapshot} {name : Name} {r : Statement}
-    {d : CoreDeriv} {limits : Limits} {o : Output}
-    (h : certifySource s name r d limits = .ok o) :
+    {d : CoreDeriv} {limits : Limits} {o : Output} {policy : ChoicePolicy}
+    (h : certifySource s name r d limits policy = .ok o) :
     ∃ src, readStatement s limits = .ok src ∧ name = s.target.name ∧
       r.env = src.env ∧ r.conclusion = src.conclusion ∧
       o.statement = closeAllParams src.env [] [] src.conclusion ∧
-      Derivable (theoryOf .zfOnly) (closeAllParams src.env [] [] src.conclusion) :=
-  let ok := accepted (x := certify .zfOnly r.env [] [] d r.conclusion)
+      Derivable (theoryOf policy) (closeAllParams src.env [] [] src.conclusion) :=
+  let ok := accepted (x := certify policy r.env [] [] d r.conclusion)
     (checkCorrespondence s name r.env [] [] r.conclusion limits) h
   let ⟨src, hr, hn, he, _, _, hp⟩ := checkCorrespondence_sound ok.1
   let checked := certify_sound ok.2

@@ -1,6 +1,6 @@
 # Verifying lean2zfc certificates with Metamath
 
-[validator/zfc2mm.py](../validator/zfc2mm.py) takes a v0 JSON certificate and
+[validator/zfc2mm.py](../validator/zfc2mm.py) accepts expanded or shared PureZFC JSON and
 produces a compressed Metamath proof of its closed first-order statement. Python
 3.9 or later and the standard library suffice for conversion. You can run a
 [Metamath verifier](https://github.com/metamath/metamath-exe) on the result
@@ -74,8 +74,9 @@ Omitting `--policy zfc` rejects this certificate. The standalone basis includes
 `z-choice` rule. The library version derives the same formula from
 [`ac8`](https://us.metamath.org/mpeuni/ac8.html). On this revision it depends on
 `ax-ac2`. This test exercises an actual Choice step. The Lean source command
-`#zfc_certify` remains ZF-only. Lowering arbitrary Lean uses of `Classical.choice`
-is outside the current fragment.
+`#zfc_certify` defaults to ZF. Adding `with zfc` permits Choice, although the
+compiler currently produces proofs without it. Lowering arbitrary Lean uses of
+`Classical.choice` is outside the current fragment.
 
 ## What to trust
 

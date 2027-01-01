@@ -1,16 +1,72 @@
 # lean2zfc
 
-`lean2zfc` produces first-order **ZF proof certificates** for a bounded fragment of
-Lean 4. Each certificate contains a derivation using only membership and equality
-as atomic predicates. A Lean checker and a separate standard-library Python program
-can validate it. The target calculus also supports ZFC. The source command always
-checks under `zfOnly`.
+`lean2zfc` produces independently checkable proof certificates for a bounded
+fragment of Lean 4. Choose the logical rules and the set axioms separately.
+Both Lean and a standalone Python checker can replay the certificates.
 
-**Milestones 1–3, 6a and 5 are complete.** The command accepts named theorems
-about Booleans, functions with empty domain and natural numbers, including
-`Nat.zero_add`. The latter produces 8,216 steps and 186 MB of JSON. See the
-[measurements and decision point](docs/ROADMAP.md#milestone-5-results-and-decision-point)
-before planning larger examples. The global `compile_sound` theorem remains deferred.
+**[Roadmap status](docs/ROADMAP.md)** — Milestones 1–3, 5, 6a and 8 are
+complete. Milestones 6b–7 cover the bounded operations listed below.
+The named Lean theorem `Nat.zero_add` takes 8,216 steps. Shared JSON stores
+the certificate in 952,426 bytes, compared with 185,962,182 bytes for the
+expanded format. The optional global `compile_sound` theorem remains deferred.
+
+## Choose a target
+
+| Logical rules | No set axioms | ZF | ZFC |
+| --- | --- | --- | --- |
+| Minimal | `using minimal` | unsupported | unsupported |
+| Intuitionistic | `using intuitionistic` | unsupported | unsupported |
+| Classical | `using classical` | `using classical with zf` | `using classical with zfc` |
+
+A bare `#zfc_certify` keeps the original classical ZF default. Use `with zfc`
+to permit Choice. The named theorem compiler currently produces proofs without Choice.
+This option does not implement a translation of arbitrary `Classical.choice`.
+
+With no set axioms the checker handles propositional natural deduction. Minimal
+logic can derive `False` from a contradiction. Intuitionistic logic adds the rule
+that derives any proposition from `False`. Classical logic adds excluded middle.
+The first-order set encoding uses classical logic throughout. IZF and CZF would
+need a separate constructive interpretation.
+
+```lean
+import Lean2ZFC
+
+theorem contra (P : Prop) (h : P) (n : ¬P) : False := n h
+theorem explode (P : Prop) (h : False) : P := False.elim h
+theorem excluded (P : Prop) : P ∨ ¬P := Classical.em P
+
+#zfc_certify contra using minimal to "artifacts/contra.json" "artifacts/contra.stmt.json"
+#zfc_certify explode using intuitionistic
+#zfc_certify excluded using classical
+#zfc_certify Nat.zero_add using classical with zf
+```
+
+```sh
+scripts/lean2zfc check artifacts/contra.json
+python3 validator/zfc_check.py artifacts/contra.json --logic minimal --theory none --expect-statement artifacts/contra.stmt.json
+```
+
+The Python checker reports the strongest rule used in the submitted propositional
+proof. A different proof of the same statement may use weaker rules.
+See [formats and replay](docs/CERTIFICATE_SCHEMA.md) for the trust boundary.
+
+## Translate classical logic
+
+`#zfc_negative` reads a classical propositional theorem and emits a minimal
+proof of its [Gödel–Gentzen translation](docs/ROADMAP.md#milestone-8).
+The three paths are the certificate, translated statement and original statement.
+For the `excluded` example above, run these checks.
+
+```lean
+#zfc_negative excluded to "artifacts/em.json" "artifacts/em.target.json" "artifacts/em.source.json"
+```
+
+```sh
+python3 validator/zfc_check.py artifacts/em.json --logic minimal --theory none --expect-statement artifacts/em.target.json --expect-source artifacts/em.source.json
+```
+
+The conclusion changes. For example, explosion `False → P` becomes
+`False → ¬¬P`. Recovering the original proposition requires a separate proof.
 
 ## Try a named theorem
 
@@ -44,9 +100,39 @@ The second file is the expected sentence computed from the source snapshot. Keep
 that expectation under your control when checking a certificate received from
 someone else. Without it the Python command checks the certificate's own claim.
 
+Use a certificate path ending in `.dag.json` for [shared formulas](docs/CERTIFICATE_SCHEMA.md#shared-formulas).
+Both checkers and both Metamath exporters accept this format.
+The original expanded JSON remains the default. Expected statements always
+use the original formula syntax.
+
+## Indexed types and set parameters
+
+`#zfc_certify` accepts closed `Fin` bounds, including the empty-domain example
+with `Fin 0`. Use `#zfc_family` for the [supported operation laws](docs/SPECIFICATION.md#6-bounded-families)
+involving variable bounds. This command reads the Lean statement and builds
+a new ZF proof using graphs, ordinal membership and equality substitution.
+It does not translate arbitrary dependent proof terms.
+
+```lean
+import Lean2ZFC
+
+def stepFin (n : Nat) : Fin (n+1) := ⟨n, Nat.lt_succ_self _⟩
+theorem stepVal (n : Nat) : (stepFin n).val = n := rfl
+#zfc_family stepVal to "artifacts/step.dag.json" "artifacts/step.stmt.json"
+```
+
+For vectors, subtypes, lists, and quotient examples see
+[Family.lean](Lean2ZFCTests/Family.lean). A separate ZFC command constructs a
+selector graph for an arbitrary set of nonempty sets.
+
+```sh
+scripts/lean2zfc choice zfc artifacts/select.dag.json artifacts/select.stmt.json
+python3 validator/zfc_check.py artifacts/select.dag.json --theory zfc --expect-statement artifacts/select.stmt.json
+```
+
 ## Check the proof with Metamath
 
-The [Metamath exporter](docs/METAMATH.md) reads the same JSON certificate. It can
+The [Metamath exporter](docs/METAMATH.md) reads first-order ZF and ZFC certificates only. It can
 produce a self-contained database with a fixed set of rules, a proof against
 the standard `set.mm` library, or both in one run. The latter adds no axioms.
 Both preserve the expanded first-order statement. The standalone proof of
@@ -63,19 +149,27 @@ the axiom audit, the ZFC example and the verification commands.
 
 ## Scope
 
-The core has `Empty`, `Unit`, `Bool`, `Nat`, simple functions, first-order logic,
+The core has `Empty`, `Unit`, `Bool`, `Nat`, closed `Fin`, simple functions, first-order logic,
 equality, primitive recursion and induction. The front end supports a subset of
 kernel proof terms for these constructs. It preserves actual universe arguments
 when specializing helpers. An unsupported construction or exhausted budget gives
 `UnsupportedFeature` or `ResourceLimitReached`. Neither diagnostic says anything
-about provability in ZF. Dependent function types, internal universes, arbitrary
+about provability in ZF. General dependent functions, internal universes, arbitrary
 recursion and user-supplied axioms are outside this source fragment.
 
 This is an independent community project with no affiliation with the Lean FRO.
 
 ---
 
-## Three-Layer Architecture
+## Incomplete Lean proofs
+
+`#zfc_certify` and `#zfc_negative` reject `sorryAx` in the extracted dependency
+closure. For an unfinished lemma H, make H an explicit hypothesis. The checked
+result is then an implication with H still present. The family command instead
+re-proves supported statements independently. It provides no evidence about the
+completeness of the original Lean proof.
+
+## Three-Layer Architecture for the simple core
 
 The compiler keeps all set encodings outside the first-order certificate kernel.
 
@@ -106,7 +200,7 @@ The compiler keeps all set encodings outside the first-order certificate kernel.
 
 ---
 
-## Three-Part Correctness Contract
+## Three-Part Correctness Contract for the simple core
 
 | Guarantee | Target Artifact / Theorem | What It Establishes |
 | :--- | :--- | :--- |
@@ -146,6 +240,17 @@ scripts/lean2zfc emit myNot_myNot artifacts/not.cert.json artifacts/not.stmt.jso
 python3 scripts/measure_sharing.py artifacts/not.cert.json
 ```
 
+For the extended Lean core arithmetic benchmarks, run one build at a
+time. The last theorem can take several minutes. The Metamath test needs the
+[local verifier and pinned database](docs/METAMATH.md).
+
+```sh
+mkdir -p artifacts/dag
+~/.local/bin/leap lean scripts/arithmetic.lean
+python3 scripts/measure_sharing.py artifacts/dag/*.dag.json
+METAMATH=artifacts/mm/metamath SET_MM=artifacts/mm/set.mm ZFC_DAG=artifacts/dag python3 tests/test_metamath.py -v
+```
+
 The cross-check suite uses Leap and Python for negative cases, mutation testing,
 the closed set-theory lemmas, and both hand-written and named inputs. The
 `scripts/lean2zfc` driver operates on the hand-written examples and library.
@@ -154,6 +259,7 @@ Use `#zfc_certify` for Lean declarations.
 | Directory | Contents |
 | --- | --- |
 | [Source](Lean2ZFC/Source/) | Snapshot, structural reader, proof lowering, correspondence proof and command |
+| [Logic.lean](Lean2ZFC/Logic.lean) | Propositional proof calculus, proof-producing checker and JSON replay |
 | [ZLeanCore](Lean2ZFC/ZLeanCore/) | Syntax, typing, conversion and derivation checks |
 | [Compile](Lean2ZFC/Compile/) | Relational translation, unfolding, compiler, per-run proof and hand-written examples |
 | [ZF](Lean2ZFC/ZF/) and [Build](Lean2ZFC/Build/) | Set theory lemmas, proof extraction, schema replay and certificate builder |

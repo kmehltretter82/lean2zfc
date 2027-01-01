@@ -117,11 +117,11 @@ partial def Formula.fromJson (j : Json) : Except String Formula := do
   | "all" => fields j ["body", "k"]; return .all (← fromJson (← j.getObjVal? "body"))
   | k => throw s!"unknown formula kind {k}"
 
-def ZFAxiom.fromJson (j : Json) : Except String ZFAxiom := do
+def ZFAxiom.decode (read : Json → Except String Formula) (j : Json) : Except String ZFAxiom := do
   let name ← j.getObjValAs? String "name"
   match name with
-  | "separation" => fields j ["name", "phi"]; return .separation (← Formula.fromJson (← j.getObjVal? "phi"))
-  | "replacement" => fields j ["name", "psi"]; return .replacement (← Formula.fromJson (← j.getObjVal? "psi"))
+  | "separation" => fields j ["name", "phi"]; return .separation (← read (← j.getObjVal? "phi"))
+  | "replacement" => fields j ["name", "psi"]; return .replacement (← read (← j.getObjVal? "psi"))
   | _ =>
     fields j ["name"]
     let closed : List ZFAxiom := [.ext, .emptySet, .pairing, .union, .powerset, .infinity,
@@ -130,9 +130,9 @@ def ZFAxiom.fromJson (j : Json) : Except String ZFAxiom := do
     | some a => return a
     | none => throw s!"unknown axiom {name}"
 
-def Rule.fromJson (j : Json) : Except String Rule := do
+def Rule.decode (read : Json → Except String Formula) (j : Json) : Except String Rule := do
   let nat (k : String) : Except String Nat := j.getObjValAs? Nat k
-  let formula (k : String) : Except String Formula := do Formula.fromJson (← j.getObjVal? k)
+  let formula (k : String) : Except String Formula := do read (← j.getObjVal? k)
   match ← j.getObjValAs? String "op" with
   | "hyp" => fields j ["op"]; return .hyp
   | "weaken" => fields j ["op", "p"]; return .weaken (← nat "p")
@@ -146,17 +146,21 @@ def Rule.fromJson (j : Json) : Except String Rule := do
   | "eqSubst" => fields j ["i", "j", "op", "phi"]; return .eqSubst (← formula "phi") (← nat "i") (← nat "j")
   | "liftDepth" => fields j ["op", "p"]; return .liftDepth (← nat "p")
   | "dropDepth" => fields j ["op", "p"]; return .dropDepth (← nat "p")
-  | "axiom" => fields j ["axiom", "op"]; return .ax (← ZFAxiom.fromJson (← j.getObjVal? "axiom"))
+  | "axiom" => fields j ["axiom", "op"]; return .ax (← ZFAxiom.decode read (← j.getObjVal? "axiom"))
   | op => throw s!"unknown rule {op}"
 
-def CertStep.fromJson (j : Json) : Except String CertStep := do
+def CertStep.decode (read : Json → Except String Formula) (j : Json) : Except String CertStep := do
   fields j ["rule", "seq"]
   let seq ← j.getObjVal? "seq"
   fields seq ["concl", "depth", "hyps"]
-  let hyps ← (← (← seq.getObjVal? "hyps").getArr?).mapM Formula.fromJson
+  let hyps ← (← (← seq.getObjVal? "hyps").getArr?).mapM read
   return {
-    rule := ← Rule.fromJson (← j.getObjVal? "rule")
-    seq := ⟨← seq.getObjValAs? Nat "depth", hyps.toList, ← Formula.fromJson (← seq.getObjVal? "concl")⟩ }
+    rule := ← Rule.decode read (← j.getObjVal? "rule")
+    seq := ⟨← seq.getObjValAs? Nat "depth", hyps.toList, ← read (← seq.getObjVal? "concl")⟩ }
+
+def ZFAxiom.fromJson := ZFAxiom.decode Formula.fromJson
+def Rule.fromJson := Rule.decode Formula.fromJson
+def CertStep.fromJson := CertStep.decode Formula.fromJson
 
 /-- Parse a certificate document: policy, statement, steps. -/
 def certFromJson (j : Json) : Except String (ChoicePolicy × Formula × ZFCCert) := do

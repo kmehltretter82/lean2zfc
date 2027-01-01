@@ -12,10 +12,14 @@ Conventions: `Γ : List CoreTy` (head = var 0), `Ξ : List CoreProp` (hypotheses
 
 namespace Lean2ZFC.ZLeanCore
 
+def CoreTy.isEmptyDomain : CoreTy → Bool
+  | .empty | .fin 0 => true
+  | _ => false
+
 def inferTm (E : CoreEnv) : List CoreTy → CoreTm → Option CoreTy
   | Γ, .var i => Γ[i]?
   | Γ, .emptyElim C t => do
-    req (inferTm E Γ t == some .empty)
+    req (← (inferTm E Γ t).map CoreTy.isEmptyDomain)
     pure C
   | _, .unit => some .unit
   | _, .bfalse => some .bool
@@ -70,7 +74,7 @@ def inferConv (E : CoreEnv) : List CoreTy → TermConv → Option (CoreTm × Cor
     pure (a, c, A)
   | Γ, .cCongEmptyElim C κ => do
     let (a, b, A) ← inferConv E Γ κ
-    req (A == .empty)
+    req A.isEmptyDomain
     pure (.emptyElim C a, .emptyElim C b, C)
   | Γ, .cCongLam A κ => do
     let (a, b, B) ← inferConv E (A :: Γ) κ
@@ -233,7 +237,7 @@ def inferDeriv (E : CoreEnv) : List CoreTy → List CoreProp → CoreDeriv → O
     req (wfProp E Γ φ)
     pure (.or φ (.not φ))
   | Γ, _, .emptyInd φ t => do
-    req (wfProp E Γ φ && inferTm E Γ t == some .empty)
+    req (wfProp E Γ φ && (inferTm E Γ t).any CoreTy.isEmptyDomain)
     pure φ
   | Γ, Ξ, .boolInd φ dF dT t => do
     req (wfProp E (.bool :: Γ) φ && inferTm E Γ t == some .bool)

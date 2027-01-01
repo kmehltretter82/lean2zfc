@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lean2zfc/schema/pzfc-dag-v1.json",
+  "title": "lean2zfc PureZFC shared certificate (v1)",
+  "type": "object",
+  "required": ["format", "policy", "nodes", "statement", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "lean2zfc.pzfc.dag.v1" },
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+    "policy": { "enum": ["zfOnly", "zfc"] },
+    "statement": { "$ref": "#/$defs/formula" },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "idx": { "type": "integer", "minimum": 0 },
+    "formula": { "$ref": "#/$defs/idx" },
+    "node": {
+      "type": "array",
+      "oneOf": [
+        { "minItems": 1, "maxItems": 1, "prefixItems": [{ "const": "bot" }] },
+        { "minItems": 2, "maxItems": 2, "prefixItems": [{ "const": "all" }, { "$ref": "#/$defs/idx" }] },
+        { "minItems": 3, "maxItems": 3, "prefixItems": [
+          { "enum": ["eq", "mem", "imp"] }, { "$ref": "#/$defs/idx" }, { "$ref": "#/$defs/idx" }] }
+      ]
+    },
+    "sequent": {
+      "type": "object",
+      "required": ["depth", "hyps", "concl"],
+      "additionalProperties": false,
+      "properties": {
+        "depth": { "$ref": "#/$defs/idx" },
+        "hyps": { "type": "array", "items": { "$ref": "#/$defs/formula" } },
+        "concl": { "$ref": "#/$defs/formula" }
+      }
+    },
+    "axiom": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "enum": ["ext", "emptySet", "pairing", "union", "powerset", "infinity",
+                           "regularity", "choice", "separation", "replacement"] },
+        "phi": { "$ref": "#/$defs/formula" },
+        "psi": { "$ref": "#/$defs/formula" }
+      },
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": { "enum": ["hyp", "weaken", "mp", "impIntro", "exFalso", "dne", "allIntro", "allElim",
+                         "eqRefl", "eqSubst", "liftDepth", "dropDepth", "axiom"] },
+        "p": { "$ref": "#/$defs/idx" },
+        "q": { "$ref": "#/$defs/idx" },
+        "v": { "$ref": "#/$defs/idx" },
+        "i": { "$ref": "#/$defs/idx" },
+        "j": { "$ref": "#/$defs/idx" },
+        "phi": { "$ref": "#/$defs/formula" },
+        "axiom": { "$ref": "#/$defs/axiom" }
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "required": ["rule", "seq"],
+      "additionalProperties": false,
+      "properties": { "rule": { "$ref": "#/$defs/rule" }, "seq": { "$ref": "#/$defs/sequent" } }
+    }
+  }
+}

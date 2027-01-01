@@ -19,6 +19,7 @@ from metamath.proof import number
 MM = os.environ.get("METAMATH")
 SET = os.environ.get("SET_MM")
 EXAMPLES = os.environ.get("ZFC_EXAMPLES")
+DAG = os.environ.get("ZFC_DAG")
 
 
 def exists_self():
@@ -116,6 +117,23 @@ class ExportTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
         self.assertFalse((self.folder / "bad.mm").exists())
 
+    def test_selector_dag(self):
+        src = self.folder / "bounded.dag.json"
+        goal = self.folder / "bounded.stmt.json"
+        subprocess.run([str(ROOT / "scripts/lean2zfc"), "choice", "zfc", str(src), str(goal)],
+                       cwd=ROOT, check=True)
+        doc = z.parse(src.read_text())
+        expected = z.parse(goal.read_text())
+        self.assertTrue(z.check(doc, theory="zfc", expect=expected)["choice_used"])
+        with self.assertRaises(z.Reject):
+            z.check(doc, theory="zf")
+        for library in ([None, self.library] if self.library else [None]):
+            text, report = zfc2mm.export(doc, "selector", "zfc", library)
+            self.assertIn("choice=yes", report)
+            self.assertIs(statement(text), expected)
+            if MM:
+                self.verify(text, "selector")
+
     def test_bad_library(self):
         path = self.folder / "modified"
         path.mkdir()
@@ -175,6 +193,23 @@ class ExportTests(unittest.TestCase):
                     text = (self.folder / file).read_text()
                     self.assertIs(statement(text), z.parse(expected.read_text()))
                     self.verify(text, name)
+
+    @unittest.skipUnless(DAG and SET and MM, "set ZFC_DAG, SET_MM and METAMATH for arithmetic")
+    def test_arithmetic(self):
+        for name in ("Nat.zero_add", "Nat.add_assoc", "Nat.add_comm", "Nat.mul_zero",
+                     "Nat.mul_succ", "Nat.mul_comm"):
+            with self.subTest(name=name):
+                source = Path(DAG).resolve()
+                goal = source / f"{name}.stmt.json"
+                proc = self.cli(source / f"{name}.dag.json", "--expect-statement", goal,
+                                "--name", name, "--standalone", "solo.mm", "--setmm", "lib.mm")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout.count("choice=no"), 2)
+                for file in ("solo.mm", "lib.mm"):
+                    text = (self.folder / file).read_text()
+                    self.assertIs(statement(text), z.parse(goal.read_text()))
+                    self.verify(text, name)
+                    print(name, file, len(text))
 
     def verify(self, text, key, valid=True):
         (self.folder / "out.mm").write_text(text)

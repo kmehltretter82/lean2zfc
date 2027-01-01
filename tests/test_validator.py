@@ -104,6 +104,18 @@ def mutate(doc, rng):
     return doc
 
 
+def run_named(commands):
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        driver = pathlib.Path(folder) / "Named.lean"
+        driver.write_text("\n".join(commands) + "\n")
+        leap = os.environ.get("LEAP", str(pathlib.Path.home() / ".local/bin/leap"))
+        run = subprocess.run([leap, "lean", str(driver.relative_to(ROOT))],
+                             cwd=ROOT, capture_output=True, text=True)
+        if run.returncode:
+            raise AssertionError(run.stdout + run.stderr)
+        print(run.stdout.strip())
+
+
 class Suite(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -126,11 +138,181 @@ class Suite(unittest.TestCase):
     def test_policy_and_statement(self):
         lean("suite", self.dir)
         choice = (self.dir / "ok-choice.json").read_text()
+        self.assertTrue(python_verdict(choice, logic="classical", theory="zfc"))
+        self.assertFalse(python_verdict(choice, theory="zf"))
+        self.assertFalse(python_verdict(choice, logic="minimal"))
+        self.assertFalse(python_verdict(choice, theory="none"))
         self.assertTrue(python_verdict(choice))
         self.assertFalse(python_verdict(choice, policy="zfOnly"))
         ext = (self.dir / "ok-ext.json").read_text()
         self.assertTrue(python_verdict(ext, expect=zfc_check.AXIOMS["ext"]))
         self.assertFalse(python_verdict(ext, expect=zfc_check.AXIOMS["union"]))
+
+    def test_logic_and_theory(self):
+        targets = {
+            "stableNegation": "minimal", "nnExcluded": "minimal",
+            "nnExplosion": "intuitionistic", "or_comm": "minimal",
+            "contra": "minimal", "swap": "minimal", "usePair": "minimal", "flip": "minimal",
+            "viaHelper": "intuitionistic", "excluded": "classical",
+            "identity": "classical with zfc",
+        }
+        commands = ["import Lean2ZFCTests.Logic"]
+        paths = {n: self.dir / f"logic-{n}.json" for n in targets}
+        for n, mode in targets.items():
+            name = n if n == "or_comm" else f"Lean2ZFC.Source.LogicTests.{n}"
+            commands.append(f'#zfc_certify {name} using {mode} to "{paths[n]}" "{paths[n]}.stmt"')
+        run_named(commands)
+        verdicts = lean_verdicts(list(paths.values()))
+        docs = {}
+        for n, path in paths.items():
+            self.assertTrue(verdicts[path])
+            doc = docs[n] = zfc_check.parse(path.read_text())
+            expected = zfc_check.parse(pathlib.Path(f"{path}.stmt").read_text())
+            if n == "identity":
+                self.assertEqual(doc["policy"], "zfc")
+                # A ZFC label alone does not mean Choice was used.
+                zfc_check.check(doc, logic="classical", theory="zf", expect=expected)
+                for opts in (dict(logic="intuitionistic"), dict(theory="none")):
+                    with self.assertRaises(zfc_check.Reject):
+                        zfc_check.check(doc, **opts)
+                continue
+            stats = zfc_check.check(doc, logic=targets[n], theory="none", expect=expected)
+            self.assertEqual(stats["rules_used"], targets[n])
+            for opts in (dict(theory="zf"), dict(policy="zfc"), dict(expect="top")):
+                with self.assertRaises(zfc_check.Reject):
+                    zfc_check.check(doc, **opts)
+        for n, mode in [("viaHelper", "minimal"), ("excluded", "intuitionistic")]:
+            with self.assertRaises(zfc_check.Reject):
+                zfc_check.check(docs[n], logic=mode)
+        # Recheck tampered documents in both implementations.
+        bad = [dict(docs["viaHelper"], logic="minimal"),
+               dict(docs["excluded"], logic="intuitionistic"),
+               dict(docs["contra"], theory="zf"),
+               dict(docs["contra"], statement="top"),
+               dict(docs["contra"], proof={"hyp": {"i": 0}}),
+               dict(docs["swap"], proof=docs["flip"]["proof"]),
+               dict(docs["excluded"], extra=True)]
+        for n, field, value in [("swap", "r", "truth"), ("swap", "l", "truth")]:
+            broken = copy.deepcopy(docs[n])
+            broken["proof"]["intro"]["d"]["cases"][field] = value
+            bad.append(broken)
+        files = []
+        for i, doc in enumerate(bad):
+            path = self.dir / f"reject-nd-{i}.json"
+            path.write_text(json.dumps(doc))
+            self.assertFalse(python_verdict(path.read_text()))
+            files.append(path)
+        self.assertEqual(lean_verdicts(files), {path: False for path in files})
+
+    def test_shared_formulas(self):
+        full, dag = self.dir / "one.json", self.dir / "one.dag.json"
+        for path in (full, dag):
+            code, out = lean("lemma", "one_ex", path)
+            self.assertEqual(code, 0, out)
+        small = json.loads(dag.read_text())
+        self.assertEqual(small["format"], zfc_check.DAG_FORMAT)
+        original = zfc_check.parse(full.read_text())
+        decoded = zfc_check.parse(dag.read_text())
+        self.assertEqual(original, decoded)
+        self.assertEqual(zfc_check.check(decoded), zfc_check.check(original))
+        self.assertLess(dag.stat().st_size, full.stat().st_size)
+        paths = []
+        original_statement = json.loads(full.read_text())["statement"]
+        for i, change in enumerate((
+            lambda d: d["nodes"].__setitem__(0, ["imp", 0, 0]),
+            lambda d: d["nodes"].append(["all", len(d["nodes"])+1]),
+            lambda d: d["nodes"].append(["bot", 0]),
+            lambda d: d["nodes"].append(["unknown"]),
+            lambda d: d.update(statement=True),
+            lambda d: d.update(statement=-1),
+            lambda d: d.update(statement=original_statement),
+            lambda d: d["steps"][-1]["seq"].update(concl=len(d["nodes"])),
+            lambda d: d["steps"][-1]["seq"].update(hyps=[d["statement"]]),
+            lambda d: d.update(extra=0),
+            lambda d: d["nodes"].extend([["bot"]] + [["imp", j, j] for j in
+                range(len(d["nodes"]), len(d["nodes"]) + 24)]),
+        )):
+            bad = copy.deepcopy(small)
+            change(bad)
+            path = self.dir / f"reject-dag-{i}.json"
+            path.write_text(json.dumps(bad))
+            self.assertFalse(python_verdict(path.read_text()))
+            paths.append(path)
+        self.assertEqual(lean_verdicts([dag] + paths), {dag: True, **{p: False for p in paths}})
+
+    def test_families(self):
+        names = ["noFin", "finSelf", "stepVal", "castVal", "atIndex", "repeated", "external",
+                 "sub", "length", "related", "relatedSetoid"]
+        commands = ["import Lean2ZFCTests.Family"]
+        files = []
+        for n in names:
+            op = "certify" if n in ("noFin", "finSelf") else "family"
+            path = self.dir / f"family-{n}.json"
+            files.append(path)
+            commands.append(f'#zfc_{op} Lean2ZFC.FamilyTests.{n} to "{path}" "{path}.stmt"')
+        run_named(commands)
+        for n, path in zip(names, files):
+            doc = zfc_check.parse(path.read_text())
+            goal = zfc_check.parse(pathlib.Path(f"{path}.stmt").read_text())
+            stats = zfc_check.check(doc, logic="classical", theory="zf", expect=goal)
+            self.assertFalse(stats["choice_used"])
+            print(f"{n} steps={stats['steps']} nodes={stats['formula_nodes']} bytes={path.stat().st_size}")
+        choice = self.dir / "selector.json"
+        stmt = self.dir / "selector.stmt"
+        code, out = lean("choice", "zfc", choice, stmt)
+        self.assertEqual(code, 0, out)
+        print(out.strip())
+        doc = zfc_check.parse(choice.read_text())
+        stats = zfc_check.check(doc, theory="zfc", expect=zfc_check.parse(stmt.read_text()))
+        self.assertTrue(stats["choice_used"])
+        self.assertFalse(python_verdict(choice.read_text(), theory="zf"))
+        self.assertFalse(python_verdict(choice.read_text(), expect=zfc_check.AXIOMS["choice"]))
+        files.append(choice)
+        self.assertEqual(lean_verdicts(files), {path: True for path in files})
+
+    def test_negative_translation(self):
+        names = ["peirce", "excluded", "explode", "or_comm", "usePair"]
+        commands = ["import Lean2ZFCTests.Negative"]
+        files = []
+        for n in names:
+            decl = n if n == "or_comm" else f"Lean2ZFC.Source.LogicTests.{n}"
+            path = self.dir / f"gg-{n}.json"
+            files.append(path)
+            commands.append(f'#zfc_negative {decl} to "{path}" "{path}.target" "{path}.source"')
+        run_named(commands)
+        self.assertEqual(lean_verdicts(files), {path: True for path in files})
+        docs = {}
+        for n, path in zip(names, files):
+            doc = docs[n] = json.loads(path.read_text())
+            src = json.loads(pathlib.Path(f"{path}.source").read_text())
+            goal = json.loads(pathlib.Path(f"{path}.target").read_text())
+            for m in ("minimal", "intuitionistic"):
+                stats = zfc_check.check(doc, logic=m, theory="none", source=src, expect=goal)
+                self.assertEqual(stats["rules_used"], "minimal")
+            with self.assertRaises(zfc_check.Reject):
+                zfc_check.check(doc, source="bot")
+            with self.assertRaises(zfc_check.Reject):
+                zfc_check.check(doc, expect=src)
+        ex = docs["explode"]
+        em = docs["excluded"]
+        atom = {"atom": {"i": 0}}
+        neg = lambda p: {"imp": {"p": p, "q": "bot"}}
+        self.assertEqual(ex["statement"], {"imp": {"p": "bot", "q": neg(neg(atom))}})
+        # Both illicit proofs below actually derive the expected goal classically.
+        explosion = {"intro": {"p": "bot", "d": {"explosion": {
+            "p": neg(neg(atom)), "d": {"hyp": {"i": 0}}}}}}
+        with_em = {"mp": {"f": {"intro": {"p": em["source"], "d": em["proof"]}},
+                          "x": {"em": {"p": atom}}}}
+        bad = [dict(ex, proof=explosion), dict(em, proof=with_em), dict(ex, source="top"),
+               dict(ex, logic="classical"), dict(ex, statement=neg(neg(ex["source"]))),
+               dict(em, proof=ex["proof"]), dict(ex, extra=True)]
+        paths = []
+        for i, doc in enumerate(bad):
+            path = self.dir / f"reject-gg-{i}.json"
+            path.write_text(json.dumps(doc))
+            paths.append(path)
+            self.assertFalse(python_verdict(path.read_text()))
+        self.assertEqual(lean_verdicts(paths), {p: False for p in paths})
 
     def test_malformed_json(self):
         lean("suite", self.dir)
@@ -191,14 +373,7 @@ class Suite(unittest.TestCase):
             paths = [json.dumps(str(self.dir / f"source-{n}{suffix}.json"))
                      for suffix in ("", ".stmt")]
             commands.append(f"#zfc_certify {decl} to {' '.join(paths)}")
-        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
-            driver = pathlib.Path(folder) / "Named.lean"
-            driver.write_text("\n".join(commands) + "\n")
-            leap = os.environ.get("LEAP", str(pathlib.Path.home() / ".local/bin/leap"))
-            run = subprocess.run([leap, "lean", str(driver.relative_to(ROOT))],
-                                 cwd=ROOT, capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            print(run.stdout.strip())
+        run_named(commands)
         for n in names:
             cert, stmt = self.dir / f"{n}.json", self.dir / f"{n}.stmt.json"
             code, out = lean("emit", n, cert, stmt)

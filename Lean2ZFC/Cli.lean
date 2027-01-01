@@ -1,4 +1,6 @@
-import Lean2ZFC.PureZFC.Json
+import Lean2ZFC.Negative
+import Lean2ZFC.Compile.Family
+import Lean2ZFC.PureZFC.Dag
 import Lean2ZFC.Compile.Compile
 import Lean2ZFC.Compile.Showcase
 
@@ -7,6 +9,7 @@ import Lean2ZFC.Compile.Showcase
 
 Run it with `scripts/lean2zfc ARGS…`:
 
+    lean2zfc choice zfc OUT.json STMT.json   construct and check a bounded selector graph
     lean2zfc list                          names of the built-in showcase theorems
     lean2zfc emit NAME OUT.json [STMT.json]  certify a showcase theorem and write its certificate
     lean2zfc lemma NAME OUT.json           certificate of a set-theory library lemma
@@ -25,16 +28,31 @@ open PureZFC ZLeanCore
 def nodes (cert : ZFCCert) : Nat :=
   cert.foldl (fun n st => n + st.seq.concl.size + (st.seq.hyps.map Formula.size).sum) 0
 
-def writeFile (path : String) (stmt : Formula) (cert : ZFCCert) : IO Unit := do
+def writeFile (path : String) (stmt : Formula) (cert : ZFCCert)
+    (policy : ChoicePolicy := .zfOnly) : IO Unit := do
+  if path.endsWith ".dag.json" then
+    return ← IO.FS.writeFile path ((Dag.encode policy stmt cert).compress ++ "\n")
   let h ← IO.FS.Handle.mk path .write
-  writeCert h.putStr .zfOnly stmt cert
+  writeCert h.putStr policy stmt cert
   h.flush
 
 def report (name : String) (stmt : Formula) (cert : ZFCCert) (ms : Nat) : IO Unit :=
   IO.println s!"{name}: steps={cert.size} formula_nodes={nodes cert} statement_nodes={stmt.size} time_ms={ms}"
 
 def checkFile (path : String) : IO String := do
-  match Lean.Json.parse (← IO.FS.readFile path) >>= certFromJson with
+  let doc ← match Lean.Json.parse (← IO.FS.readFile path) with
+    | .error e => return s!"REJECTED: {e}"
+    | .ok doc => pure doc
+  let fmt := (doc.getObjValAs? String "format").toOption
+  if fmt == some ND.Negative.format then
+    match ND.Negative.checkDocument doc with
+    | .error e => return s!"REJECTED: {e}"
+    | .ok _ => return "ACCEPTED logic=minimal theory=none translation=goedel-gentzen"
+  if fmt == some ND.format then
+    match ND.checkDocument doc with
+    | .error e => return s!"REJECTED: {e}"
+    | .ok m => return s!"ACCEPTED logic={(Lean.toJson m).compress} theory=none"
+  match (if fmt == some Dag.format then Dag.decode doc else certFromJson doc) with
   | .error e => return s!"REJECTED: {e}"
   | .ok (policy, stmt, cert) =>
     match checkZFCDiag policy cert stmt with
@@ -83,6 +101,17 @@ def suite : List (String × ChoicePolicy × Formula × ZFCCert) :=
 
 def run (args : List String) : IO UInt32 := do
   match args with
+  | ["choice", "zfc", path, expected] =>
+    if path == expected then IO.eprintln "expected two distinct paths"; return 2
+    let p := Family.boundedChoice
+    let t₀ ← IO.monoMsNow
+    match Family.certify .zfc p with
+    | .error e => IO.eprintln (e.take 500).toString; return 1
+    | .ok result =>
+      report "bounded_choice" p.statement result.val ((← IO.monoMsNow) - t₀)
+      writeFile path p.statement result.val .zfc
+      IO.FS.writeFile expected (p.statement.write "" ++ "\n")
+      return 0
   | ["list"] =>
     for e in Showcase.showcaseEnv do
       if let .thm t := e then IO.println t.name
@@ -126,7 +155,7 @@ def run (args : List String) : IO UInt32 := do
     IO.println s!"{suite.length} certificates"
     return 0
   | _ =>
-    IO.eprintln "usage: lean2zfc list | emit NAME OUT [STMT] | lemma NAME OUT | lemmas | check CERT… | suite DIR"
+    IO.eprintln "usage: lean2zfc list | choice zfc OUT STMT | emit NAME OUT [STMT] | lemma NAME OUT | lemmas | check CERT… | suite DIR"
     return 2
 
 end Lean2ZFC.Cli

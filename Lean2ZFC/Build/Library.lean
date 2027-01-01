@@ -1,5 +1,5 @@
 import Lean2ZFC.Build.Extract
-import Lean2ZFC.ZF.Lib
+import Lean2ZFC.ZF.Families
 
 /-!
 # The extracted schema library (untrusted)
@@ -23,8 +23,12 @@ def use (name : String) (preds : List (Nat × Formula)) (vars : List Nat) (prems
     throw s!"lemma {name}: expected {s.preds} predicates and {s.vars} variables"
   if s.preds == 0 then
     Pf.run lookup { names := vars.toArray } (.call name [] (List.range vars.length)) prems
-  else
-    Pf.run lookup { preds := preds.toArray, names := vars.toArray } s.pf prems
+  else do
+    let key := (name, ← depth, preds, vars, prems.map (·.idx))
+    if let some proof := (← get).instances[key]? then return proof
+    let proof ← Pf.run lookup { preds := preds.toArray, names := vars.toArray } s.pf prems
+    modify fun st => { st with instances := st.instances.insert key proof }
+    return proof
 
 /-- The certificate of a library lemma without predicate parameters. -/
 def lemmaCert (name : String) : Except String (Formula × ZFCCert) :=

@@ -27,11 +27,25 @@ def Scope.index (c : Scope) (i : Nat) (isData : Bool) : Decode Nat := do
   unless c.data[i]? == some isData do unsupported s!"wrong sort or loose variable #{i}"
   return (c.data.take i).count isData
 
+/-- Inspect the actual numeral instance. Arbitrary local OfNat instances
+cannot silently change the bound of a finite type. -/
+def finBound? (e : Expr) : Option Nat := do
+  let e := e.consumeMData
+  if e.isConstOf ``Nat.zero then return 0
+  let literal ← match e.getAppFn.constName?, e.getAppArgs with
+    | some ``OfNat.ofNat, #[.const ``Nat [], v, inst] =>
+      if inst == mkApp (mkConst ``instOfNatNat) v then pure v else none
+    | _, _ => pure e
+  let .lit (.natVal n) := literal | none
+  guard (n ≤ 512)
+  return n
+
 /-- Only simple, closed data types. In particular no universe, proposition or dependent
 function can become an object type. -/
 def readTy? : Expr → Option CoreTy
   | .mdata _ t => readTy? t
   | .const ``Empty [] => some .empty
+  | .app (.const ``Fin []) n => CoreTy.fin <$> finBound? n
   | .const ``Unit [] | .const ``PUnit [.succ .zero] => some .unit
   | .const ``Bool [] => some .bool
   | .const ``Nat [] => some .nat
@@ -72,6 +86,8 @@ private def project (fuel : Nat) (depth : Nat) (name : Name) (obj : Expr) : Deco
   for i in [:fuel] do
     obj ← strip obj
     match name, obj.getAppFn.constName?, obj.getAppArgs with
+    | ``HMul, some ``HMul.mk, #[_, _, _, f]
+    | ``Mul, some ``Mul.mk, #[_, f]
     | ``HAdd, some ``HAdd.mk, #[_, _, _, f]
     | ``Add, some ``Add.mk, #[_, f]
     | ``OfNat, some ``OfNat.mk, #[_, _, f] => return f
@@ -150,6 +166,7 @@ def readTm : Nat → Scope → Expr → Nat → Decode CoreTm
       return .boolIf (← resultTy m) (← read z) (← read s) (← read t)
     | .const ``Nat.rec [.succ .zero], #[m, z, s, t] =>
       return .natRec (← resultTy m) (← read z) (← read s) (← read t)
+    | .const ``Fin.elim0 [.succ .zero], #[a, t] => return .emptyElim (← readTy a) (← read t)
     | .const ``Empty.rec [.succ .zero], #[m, t] =>
       return .emptyElim (← resultTy m) (← read t)
     | .const ``Nat.brecOn [.succ .zero], _ =>
