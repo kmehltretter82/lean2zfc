@@ -35,6 +35,10 @@ private def proof : Nat → Expr → Nat → Decode Proof
     let e ← strip raw
     let sub (x : Expr) := proof fuel x depth
     let fm (p : Expr) := formula syntaxDepth p depth
+    -- Supply one missing proof argument under a fresh implication binder.
+    -- Lift previously supplied arguments so their hypotheses stay in scope.
+    let introduce (p : Formula) : Decode Proof := do
+      return .intro p (← sub (mkApp (e.liftLooseBVars 0 1) (.bvar 0)))
     match e with
     | .bvar i => return .hyp i
     | .lam _ p d _ => return .intro (← fm p) (← sub d)
@@ -43,17 +47,31 @@ private def proof : Nat → Expr → Nat → Decode Proof
     | _ => pure ()
     match e.getAppFn.constName?, e.getAppArgs with
     | some ``True.intro, #[] => return .truth
+    | some ``False.elim, #[_] | some ``False.rec, #[_] => introduce .bot
     | some ``False.elim, #[p, d] => return .explosion (← fm p) (← sub d)
     | some ``False.rec, #[m, d] => return .explosion (← fm (mkApp m d)) (← sub d)
     | some ``Classical.em, #[p] => return .em (← fm p)
+    | some ``And.intro, #[p, _] => introduce (← fm p)
+    | some ``And.intro, #[_, q, _] => introduce (← fm q)
+    | some ``Iff.intro, #[p, q] => introduce (.imp (← fm p) (← fm q))
+    | some ``Iff.intro, #[p, q, _] => introduce (.imp (← fm q) (← fm p))
     | some ``And.intro, #[_, _, a, b] | some ``Iff.intro, #[_, _, a, b] =>
       return .pair (← sub a) (← sub b)
+    | some ``And.left, #[p, q] | some ``And.right, #[p, q] =>
+      introduce (.conj (← fm p) (← fm q))
+    | some ``Iff.mp, #[p, q] | some ``Iff.mpr, #[p, q] =>
+      let a ← fm p
+      let b ← fm q
+      introduce (.conj (.imp a b) (.imp b a))
     | some ``And.left, #[_, _, d] | some ``Iff.mp, #[_, _, d] => return .left (← sub d)
     | some ``And.right, #[_, _, d] | some ``Iff.mpr, #[_, _, d] => return .right (← sub d)
     | some ``Or.inl, #[p, q] => return .intro (← fm p) (.inl (← fm q) (.hyp 0))
     | some ``Or.inr, #[p, q] => return .intro (← fm q) (.inr (← fm p) (.hyp 0))
     | some ``Or.inl, #[_, q, d] => return .inl (← fm q) (← sub d)
     | some ``Or.inr, #[p, _, d] => return .inr (← fm p) (← sub d)
+    | some ``Or.elim, #[p, q, _] => introduce (.disj (← fm p) (← fm q))
+    | some ``Or.elim, #[p, _, r, _] => introduce (.imp (← fm p) (← fm r))
+    | some ``Or.elim, #[_, q, r, _, _] => introduce (.imp (← fm q) (← fm r))
     | some ``Or.rec, #[_, _, _, l, r, d]
     | some ``Or.casesOn, #[_, _, _, d, l, r]
     | some ``Or.elim, #[_, _, _, d, l, r] => return .cases (← sub d) (← sub l) (← sub r)

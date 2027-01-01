@@ -243,6 +243,11 @@ class Suite(unittest.TestCase):
 
         reject(f"{self.dir}/./saved.json")
         self.assertFalse(path.exists())
+        # Check the volume's behavior, including the first write to new names.
+        with tempfile.TemporaryDirectory(dir=self.dir, prefix="case-") as probe:
+            if pathlib.Path(probe).with_name(pathlib.Path(probe).name.upper()).exists():
+                reject(self.dir / "SAVED.json")
+                self.assertFalse(path.exists())
         path.write_text("original")
         alias = self.dir / "alias.json"
         alias.symlink_to(path)
@@ -257,6 +262,65 @@ class Suite(unittest.TestCase):
         reject(self.dir, "expected an output file")
         self.assertFalse(missing.exists())
         self.assertEqual(path.read_text(), "original")
+
+    def test_output_aliases(self):
+        path = self.dir / "existing.json"
+        alias = f"{self.dir}/./existing.json"
+        path.write_text("original")
+        for args in [("emit", "empty_fn_ext"), ("choice", "zfc")]:
+            code, out = lean(*args, path, alias)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn("distinct paths", out)
+            self.assertEqual(path.read_text(), "original")
+        missing = self.dir / "unwritten.json"
+        for command in [
+            f'#zfc_certify identProp using minimal to "{path}" "{alias}"',
+            f'#zfc_negative identProp to "{missing}" "{path}" "{alias}"',
+            f'#zfc_family Lean2ZFC.FamilyTests.stepVal to "{path}" "{alias}"',
+        ]:
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(AssertionError, "distinct paths"):
+                    run_named(["import Lean2ZFCTests.Family",
+                               "theorem identProp (P : Prop) : P → P := fun h => h", command])
+                self.assertEqual(path.read_text(), "original")
+                self.assertFalse(missing.exists())
+
+    def test_propositional_inputs(self):
+        good = ('{"format":"lean2zfc.nd.v1","logic":"minimal","theory":"none",'
+                '"statement":{"imp":{"p":"bot","q":"bot"}},'
+                '"proof":{"intro":{"p":"bot","d":{"hyp":{"i":0}}}}}')
+        path = self.dir / "identity.json"
+        path.write_text(good)
+        for option in ("--expect-source", "--expect-statement"):
+            run = subprocess.run([sys.executable, str(ROOT / "validator/zfc_check.py"),
+                                  str(path), option, ""], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 2, run)
+            self.assertNotIn("ACCEPTED", run.stdout)
+        cases = {}
+        for i, (token, valid) in enumerate([("0e0", True), ("0E+1", True), ("0.0e1", True),
+                                            ("0.0", False), ("0e-1", False), ("1e0", False)]):
+            item = self.dir / f"number-{i}.json"
+            item.write_text(good.replace('"i":0', '"i":' + token))
+            self.assertEqual(python_verdict(item.read_text()), valid, token)
+            cases[item] = valid
+        self.assertEqual(lean_verdicts(list(cases)), cases)
+
+    def test_deep_translation(self):
+        path = self.dir / "deep.json"
+        p = " ∨ ".join(["P"] * 341)
+        run_named([
+            "import Lean2ZFC",
+            "set_option maxRecDepth 8192",
+            "set_option maxHeartbeats 8000000",
+            f"theorem deep (P : Prop) : ({p}) → ({p}) := fun h => h",
+            f'#zfc_negative deep to "{path}" "{path}.target" "{path}.source"',
+        ])
+        self.assertTrue(lean_verdicts([path])[path])
+        run = subprocess.run([sys.executable, str(ROOT / "validator/zfc_check.py"), str(path),
+                              "--expect-source", f"{path}.source", "--expect-statement", f"{path}.target"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("ACCEPTED", run.stdout)
 
     def test_izf_brouwer(self):
         cert = self.dir / "finiteInput.json"
@@ -396,6 +460,21 @@ class Suite(unittest.TestCase):
             paths.append(path)
         self.assertEqual(lean_verdicts([dag] + paths), {dag: True, **{p: False for p in paths}})
 
+    def test_shared_writer_limits(self):
+        path = self.dir / "fin.dag.json"
+        goal = self.dir / "fin.stmt.json"
+        def commands(n):
+            return ["import Lean2ZFC", f"theorem reflexive (x : Fin {n}) : x = x := rfl",
+                    f'#zfc_certify reflexive to "{path}" "{goal}"']
+        run_named(commands(165))
+        self.assertTrue(python_verdict(path.read_text(), expect=zfc_check.parse(goal.read_text())))
+        original = path.read_bytes(), goal.read_bytes()
+        # At 166 only an intermediate row exceeds the height bound.
+        for n in (166, 200):
+            with self.assertRaisesRegex(AssertionError, "excessive formula expansion"):
+                run_named(commands(n))
+            self.assertEqual((path.read_bytes(), goal.read_bytes()), original)
+
     def test_families(self):
         names = ["noFin", "finSelf", "stepVal", "castVal", "atIndex", "repeated", "external",
                  "sub", "length", "related", "relatedSetoid"]
@@ -480,6 +559,8 @@ class Suite(unittest.TestCase):
             lambda d: d["steps"][0]["seq"].update(depth=0.0),
             lambda d: d["steps"][0]["seq"].update(depth=False),
             lambda d: d["steps"][0]["rule"].update(p=0),
+            lambda d: d["steps"][0]["rule"]["axiom"].update(name=[]),
+            lambda d: d["steps"][0]["rule"]["axiom"].update(name={}),
             lambda d: d.update(statement=3),
         ):
             bad = copy.deepcopy(good)

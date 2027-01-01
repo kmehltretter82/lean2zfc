@@ -8,23 +8,40 @@ open Lean
 
 def format := "lean2zfc.pzfc.dag.v1"
 
+private def checkLimits (size height : Nat) : Except String Unit := do
+  if size > 4194304 then throw s!"excessive formula expansion: {size} nodes exceed 4194304"
+  if height > 512 then throw s!"excessive formula expansion: height {height} exceeds 512"
+
+private structure Ref where
+  id : Nat
+  height : Nat
+
 private structure Pool where
-  ids : Std.HashMap Formula Nat := {}
+  ids : Std.HashMap Formula Ref := {}
   nodes : Array Json := #[]
 
-private abbrev Encode := StateM Pool
+private abbrev Encode := StateT Pool (Except String)
+
+private def internNode (f : Formula) : Encode Ref := do
+  if let some r := (← get).ids[f]? then return r
+  let (node, height) ← match f with
+    | .imp a b => do
+      let l ← internNode a
+      let r ← internNode b
+      pure (Json.arr #["imp", toJson l.id, toJson r.id], max l.height r.height + 1)
+    | .all a => do
+      let r ← internNode a
+      pure (Json.arr #["all", toJson r.id], r.height + 1)
+    | .eq i j => pure (Json.arr #["eq", toJson i, toJson j], 1)
+    | .mem i j => pure (Json.arr #["mem", toJson i, toJson j], 1)
+    | .bot => pure (Json.arr #["bot"], 1)
+  liftM (checkLimits f.size height)
+  let r : Ref := ⟨(← get).nodes.size, height⟩
+  modify fun s => ⟨s.ids.insert f r, s.nodes.push node⟩
+  return r
 
 private def intern (f : Formula) : Encode Json := do
-  if let some i := (← get).ids[f]? then return toJson i
-  let node ← match f with
-    | .imp a b => pure (Json.arr #["imp", ← intern a, ← intern b])
-    | .all a => pure (Json.arr #["all", ← intern a])
-    | .eq i j => pure (Json.arr #["eq", toJson i, toJson j])
-    | .mem i j => pure (Json.arr #["mem", toJson i, toJson j])
-    | .bot => pure (Json.arr #["bot"])
-  let i := (← get).nodes.size
-  modify fun s => ⟨s.ids.insert f i, s.nodes.push node⟩
-  return toJson i
+  return toJson (← internNode f).id
 
 private def ruleJson (r : Rule) : Encode Json := do
   let ax (body : Json) := Json.mkObj [("op","axiom"), ("axiom",body)]
@@ -40,10 +57,10 @@ private def stepJson (st : CertStep) : Encode Json := do
     ("hyps",.arr (← st.seq.hyps.toArray.mapM intern)), ("concl",← intern st.seq.concl)]
   return Json.mkObj [("rule",← ruleJson st.rule),("seq",seq)]
 
-def encode (policy : ChoicePolicy) (stmt : Formula) (c : ZFCCert) : Json :=
-  let (statement, pool) := (intern stmt).run {}
-  let (steps, pool) := (c.mapM stepJson).run pool
-  Json.mkObj [("format",format), ("policy",policy.toJson), ("statement",statement),
+def encode (policy : ChoicePolicy) (stmt : Formula) (c : ZFCCert) : Except String Json := do
+  let (statement, pool) ← (intern stmt).run {}
+  let (steps, pool) ← (c.mapM stepJson).run pool
+  return Json.mkObj [("format",format), ("policy",policy.toJson), ("statement",statement),
     ("nodes",.arr pool.nodes), ("steps",.arr steps)]
 
 private structure Node where
@@ -80,7 +97,7 @@ def decode (j : Json) : Except String (ChoicePolicy × Formula × ZFCCert) := do
   let mut pool := #[]
   for entry in ← (← j.getObjVal? "nodes").getArr? do
     let node ← decodeNode pool entry
-    if node.size > 4194304 || node.height > 512 then throw "excessive formula expansion"
+    checkLimits node.size node.height
     pool := pool.push node
   let read (x : Json) := (getNode pool x).map (·.f)
   let stmt ← read (← j.getObjVal? "statement")

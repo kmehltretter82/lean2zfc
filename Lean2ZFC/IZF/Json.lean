@@ -1,3 +1,4 @@
+import Lean2ZFC.Output
 import Lean2ZFC.IZF.Check
 import Lean.Data.Json
 
@@ -22,35 +23,6 @@ def document (t : Theory) (goal : Formula) (d : Proof) : Json :=
     ("theory", t.tag),
     ("statement", toJson goal), ("proof", toJson d)]
 
-/-- Inspect both destinations before opening either. Canonicalizing the parent
-also handles aliases of files that have yet to be created. -/
-private def destination (path : System.FilePath) :
-    IO (System.FilePath × Option IO.FS.Metadata) := do
-  let some file := path.fileName
-    | throw (IO.userError s!"expected an output file: {path}")
-  let entry ← try pure (some (← path.symlinkMetadata)) catch
-    | .noFileOrDirectory .. => pure none
-    | e => throw e
-  if let some md := entry then
-    let target ← if md.type == .symlink then
-        try path.metadata catch
-          | .noFileOrDirectory .. =>
-            throw (IO.userError s!"refusing to write through dangling symlink: {path}")
-          | e => throw e
-      else pure md
-    unless target.type == .file do throw (IO.userError s!"expected an output file: {path}")
-    return (← IO.FS.realPath path, some target)
-  let parent := path.parent.getD "."
-  unless ← parent.isDir do throw (IO.userError s!"expected an output directory: {parent}")
-  return ((← IO.FS.realPath parent) / file, none)
-
-/-- Lean exposes link counts but no inode numbers. Conservatively reject
-multiply linked files with indistinguishable metadata. -/
-private def possibleHardLinks : Option IO.FS.Metadata → Option IO.FS.Metadata → Bool
-  | some a, some b => a.numLinks > 1 && a.numLinks == b.numLinks &&
-      a.byteSize == b.byteSize && a.modified == b.modified
-  | _, _ => false
-
 /-- Share the check-before-write path between the Lean command and the CLI. -/
 def certify (t : Theory) (c : Certificate) (paths : Option (String × String)) :
     IO (Except String Unit) := do
@@ -59,11 +31,8 @@ def certify (t : Theory) (c : Certificate) (paths : Option (String × String)) :
   | .error e => return .error e
   | .ok _ =>
     if let some (path, expected) := paths then
-      if path == expected then return .error "expected two distinct paths"
       try
-        let (a, ma) ← destination path
-        let (b, mb) ← destination expected
-        if a == b || possibleHardLinks ma mb then return .error "expected two distinct paths"
+        Output.prepare [path, expected]
         IO.FS.writeFile path ((document t p d).compress ++ "\n")
         IO.FS.writeFile expected ((toJson p).compress ++ "\n")
       catch e => return .error e.toString

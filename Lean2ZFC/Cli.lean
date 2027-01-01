@@ -1,4 +1,5 @@
 import Lean2ZFC.Negative
+import Lean2ZFC.Output
 import Lean2ZFC.IZF.Cli
 import Lean2ZFC.Compile.Family
 import Lean2ZFC.PureZFC.Dag
@@ -32,12 +33,19 @@ def nodes (cert : ZFCCert) : Nat :=
   cert.foldl (fun n st => n + st.seq.concl.size + (st.seq.hyps.map Formula.size).sum) 0
 
 def writeFile (path : String) (stmt : Formula) (cert : ZFCCert)
-    (policy : ChoicePolicy := .zfOnly) : IO Unit := do
-  if path.endsWith ".dag.json" then
-    return ← IO.FS.writeFile path ((Dag.encode policy stmt cert).compress ++ "\n")
-  let h ← IO.FS.Handle.mk path .write
-  writeCert h.putStr policy stmt cert
-  h.flush
+    (policy : ChoicePolicy := .zfOnly) (expected : Option (String × Formula) := none) : IO Unit := do
+  let dag ← if path.endsWith ".dag.json" then
+      some <$> IO.ofExcept (Dag.encode policy stmt cert)
+    else pure none
+  if let some (other, _) := expected then Output.prepare [path, other]
+  if let some doc := dag then
+    IO.FS.writeFile path (doc.compress ++ "\n")
+  else
+    let h ← IO.FS.Handle.mk path .write
+    writeCert h.putStr policy stmt cert
+    h.flush
+  if let some (other, goal) := expected then
+    IO.FS.writeFile other (goal.write "" ++ "\n")
 
 def report (name : String) (stmt : Formula) (cert : ZFCCert) (ms : Nat) : IO Unit :=
   IO.println s!"{name}: steps={cert.size} formula_nodes={nodes cert} statement_nodes={stmt.size} time_ms={ms}"
@@ -114,33 +122,34 @@ def run (args : List String) : IO UInt32 := do
     match Family.certify .zfc p with
     | .error e => IO.eprintln (e.take 500).toString; return 1
     | .ok result =>
-      report "bounded_choice" p.statement result.val ((← IO.monoMsNow) - t₀)
-      writeFile path p.statement result.val .zfc
-      IO.FS.writeFile expected (p.statement.write "" ++ "\n")
+      let ms := (← IO.monoMsNow) - t₀
+      writeFile path p.statement result.val .zfc (some (expected, p.statement))
+      report "bounded_choice" p.statement result.val ms
       return 0
   | ["list"] =>
     for e in Showcase.showcaseEnv do
       if let .thm t := e then IO.println t.name
     return 0
   | "emit" :: name :: out :: rest =>
+    if rest.length > 1 then IO.eprintln "expected at most one statement path"; return 2
     let E := Showcase.showcaseEnv
     let some t := E.findThm name | IO.eprintln s!"unknown theorem {name}"; return 2
     let t0 ← IO.monoMsNow
     match certify .zfOnly E [] [] (.thmRef name) t.stmt with
     | .error e => IO.eprintln (e.take 2000).toString; return 1
     | .ok o =>
-      report name o.statement o.cert ((← IO.monoMsNow) - t0)
-      writeFile out o.statement o.cert
-      if let [stmt] := rest then
-        IO.FS.writeFile stmt (((closeAllParams E [] [] t.stmt).write "") ++ "\n")
+      let ms := (← IO.monoMsNow) - t0
+      let expected := rest.head?.map fun path => (path, closeAllParams E [] [] t.stmt)
+      writeFile out o.statement o.cert (expected := expected)
+      report name o.statement o.cert ms
       return 0
   | ["lemma", name, out] =>
     match Build.lemmaCert name with
     | .error e => IO.eprintln (e.take 2000).toString; return 1
     | .ok (stmt, cert) =>
       unless checkZFC .zfOnly cert stmt do IO.eprintln "rejected"; return 1
-      report name stmt cert 0
       writeFile out stmt cert
+      report name stmt cert 0
       return 0
   | ["lemmas"] => for n in Build.closedLemmas do IO.println n
                   return 0

@@ -137,3 +137,21 @@ of any one row to 4,194,304 formula nodes and height 512 before recursive
 checking. These are resource guards for shared input. The existing calculus,
 theory policy and expanded node metric are unchanged. Reuse never relaxes
 the requirement to check each occurrence at the actual sequent depth.
+
+The shared writer applies both limits to every row, including those used
+only by intermediate proof steps. If a limit is exceeded, export fails
+before either output is opened. For example, reflexivity on `Fin 166` has
+statement height 512 and an intermediate formula of height 514.
+
+## Input conventions
+
+Write indices as nonnegative JSON integers. Both readers also accept exponent
+notation when shifting the decimal point leaves no fractional places in
+Lean's number representation. For example, `0e0` and `0.0e1` are accepted
+as zero, while `0.0` and `0e-1` retain a fractional place and are rejected.
+The Python reader performs this conversion using integer arithmetic.
+
+If supplied, `--expect-source` and `--expect-statement` must name readable
+files. An empty path produces an I/O error. Give each output its own path.
+The writers check existing files and reserve new names before writing any
+certificate or statement, including on case-insensitive filesystems.

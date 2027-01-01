@@ -6,6 +6,8 @@ open Lean PureZFC PureZFC.Formula Family
 
 theorem noFin (f g : Fin 0 → Bool) : f = g := funext (fun x => Fin.elim0 x)
 theorem finSelf (x : Fin 3) : x = x := rfl
+theorem finApplied (x : Fin 0) : (Fin.elim0 x : Bool → Bool) true = true := Fin.elim0 x
+theorem finProof (x : Fin 0) (h : True) : False := (Fin.elim0 x : True → False) h
 def stepFin (n : Nat) : Fin (n+1) := ⟨n, Nat.lt_succ_self _⟩
 theorem stepVal (n : Nat) : (stepFin n).val = n := rfl
 theorem castVal (n m : Nat) (h : n = m) (x : Fin n) : (Fin.cast h x).val = x.val := rfl
@@ -26,6 +28,8 @@ theorem relatedSetoid (A : Type) (s : Setoid A) (x y : A) (h : s.r x y) :
 
 #zfc_certify noFin
 #zfc_certify finSelf
+#zfc_certify finApplied
+#zfc_certify finProof
 #zfc_family stepVal
 #zfc_family castVal
 #zfc_family atIndex
@@ -55,7 +59,16 @@ def examples : List (String × Problem) :=
    ("length", ⟨4, [.mem 2 0, isFun 2 1 3], .lengthOfFn 0 1 2 3⟩),
    ("quotient", ⟨2, [], .quotient 0 R⟩),
    ("quot", ⟨4, [.mem 2 0, .mem 3 0, isApp 1 2 3], .quotSound 0 2 3 R⟩),
+   ("quot-self", ⟨3, [.mem 2 0, isApp 1 2 2], .quotSound 0 2 2 R⟩),
+   ("same-subtype", ⟨2, [.mem 1 0], .subtype 0 1 (.mem 0 1)⟩),
+   ("same-replicate", ⟨2, [.mem 1 0], .replicate 0 0 1 1⟩),
    ("choice", boundedChoice)]
+
+-- A raw relation need not be an equivalence. Its fibers are not the
+-- classes that Quot.sound identifies.
+#guard (Op.quotient 0 (isApp 3 0 1)).result ==
+  exs 1 [.all (biimp (.mem 0 1)
+    (exs 1 [.mem 0 3, classOf (closure 0 (isApp 3 0 1)) 3 3 0 1]))]
 
 -- Controls with the wrong index, a nonstandard OfNat instance and
 -- a different value in the same fiber must not pass the reader.

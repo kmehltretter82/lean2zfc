@@ -194,9 +194,7 @@ elab_rules : command
       | .error e => throwErrorAt id "{(e.take 300).toString}"
       | .ok out => pure out
     if let (some c, some s) := (cert, stmt) then
-      if c.getString == s.getString then throwError "expected two distinct paths"
-      Cli.writeFile c.getString p.statement result.val
-      IO.FS.writeFile s.getString (p.statement.write "" ++ "\n")
+      Cli.writeFile c.getString p.statement result.val (expected := some (s.getString, p.statement))
     logInfo m!"{name} family law accepted under zfOnly, steps={result.val.size} formula_nodes={Cli.nodes result.val}"
 
 end Lean2ZFC.Source.FamilyReader

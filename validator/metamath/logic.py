@@ -18,32 +18,69 @@ def ex(x, p): return S("wex", p, x)
 def free(level): return var(f"l2x{level}")
 
 
-@cache
+# Unlike proof steps, input formulas can arrive with no cached subtrees.
+# Visit children before parents without using a Python call frame per edge.
+_heights = {}
+_formulas = {}
+
+
 def height(f):
-    if f.k == "all":
-        return 1 + height(f.a)
-    if f.k == "imp":
-        return max(height(f.a), height(f.b))
-    return 0
+    """Quantifier height determines canonical bound-variable names."""
+    todo = [f]
+    while todo:
+        node = todo[-1]
+        if node not in _heights:
+            if node.k in ("all", "imp") and node.a not in _heights:
+                todo.append(node.a)
+                continue
+            if node.k == "imp" and node.b not in _heights:
+                todo.append(node.b)
+                continue
+            if node.k == "all":
+                _heights[node] = 1 + _heights[node.a]
+            elif node.k == "imp":
+                _heights[node] = max(_heights[node.a], _heights[node.b])
+            else:
+                _heights[node] = 0
+        todo.pop()
+    return _heights[f]
 
 
 def formula(f, env):
-    return _formula(f, env[:f.bound])
-
-
-@cache
-def _formula(f, env):
-    # Free variables have stable levels across lift/drop. Bound variables
-    # use quantifier height, unchanged by substitution and strictly decreasing
-    # down any branch. Sibling binders can safely reuse a name.
-    if f.k == "all":
-        x = var(f"l2b{height(f)}")
-        return all_(x, formula(f.a, (x,) + env))
-    if f.k == "imp":
-        return imp(formula(f.a, env), formula(f.b, env))
-    if f.k == "bot":
-        return FALSE
-    return (eq if f.k == "eq" else mem)(env[f.a], env[f.b])
+    # Free variables have stable levels across lift/drop. Bound names
+    # strictly decrease along a branch and can be reused by siblings.
+    root = f, env[:f.bound]
+    todo = [root]
+    while todo:
+        key = todo[-1]
+        if key in _formulas:
+            todo.pop()
+            continue
+        node, names = key
+        if node.k == "all":
+            x = var(f"l2b{height(node)}")
+            child = node.a, ((x,) + names)[:node.a.bound]
+            if child not in _formulas:
+                todo.append(child)
+                continue
+            result = all_(x, _formulas[child])
+        elif node.k == "imp":
+            left = node.a, names[:node.a.bound]
+            right = node.b, names[:node.b.bound]
+            if left not in _formulas:
+                todo.append(left)
+                continue
+            if right not in _formulas:
+                todo.append(right)
+                continue
+            result = imp(_formulas[left], _formulas[right])
+        elif node.k == "bot":
+            result = FALSE
+        else:
+            result = (eq if node.k == "eq" else mem)(names[node.a], names[node.b])
+        _formulas[key] = result
+        todo.pop()
+    return _formulas[root]
 
 
 @cache

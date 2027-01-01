@@ -74,7 +74,7 @@ def Op.result : Op → Formula
   | .lengthOfFn N A n f => exs 1 [sequenceOf (N+1) (A+1) 0, isOPair 0 (n+1) (f+1),
       alls 2 (.imp (isOPair 2 1 0) (.eq 1 (n+3)))]
   | .quotient A R => exs 1 [.all (biimp (.mem 0 1)
-      (exs 1 [.mem 0 (A+3), classOf R 3 (A+3) 0 1]))]
+      (exs 1 [.mem 0 (A+3), classOf (closure A R) 3 (A+3) 0 1]))]
   | .quotSound A x y R => exs 1 [classOf (closure A R) 1 (A+1) (x+1) 0,
       classOf (closure A R) 1 (A+1) (y+1) 0]
   | .choice F => exs 1 [isDom (F+1) 0,
@@ -95,7 +95,7 @@ private def Op.script : Op → M Thm
   | .subtype A x P => use "subtype_val" [(1,P)] [A,x] []
   | .list N A => use "list_ex" [] [N,A] []
   | .lengthOfFn N A n f => use "list_ofFn" [] [N,A,n,f] []
-  | .quotient A R => use "quotient_ex" [(2,R)] [A] []
+  | .quotient A R => use "quotient_ex" [(2,closure A R)] [A] []
   | .quotSound A x y R => use "quot_sound" [(2,R)] [A,x,y] []
   | .choice F => do
     let lemma ← use "bounded_choice" [] [F] []
@@ -104,12 +104,15 @@ private def Op.script : Op → M Thm
 
 private def dischargeGoal (p : Problem) : M Thm := do
   let mut d ← p.op.script
-  for _ in [:p.premises.length] do
-    if d.concl == p.op.result then break
+  let goal := p.op.result
+  -- Each application removes one implication. One hypothesis may prove
+  -- several of its premises when the arguments coincide.
+  for _ in [:d.concl.size] do
+    if d.concl == goal then break
     let .imp a _ := d.concl | throw "unexpected family lemma"
     unless p.premises.contains a do throw "missing family premise"
     d ← mp d (← hyp a)
-  unless d.concl == p.op.result do throw "family result mismatch"
+  unless d.concl == goal do throw "family result mismatch"
   p.premises.reverse.foldlM (fun t a => impI a t) d
 
 private def close (p : Problem) : Nat → M Thm

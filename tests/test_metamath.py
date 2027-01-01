@@ -135,6 +135,21 @@ class ExportTests(unittest.TestCase):
             if MM:
                 self.verify(text, "selector")
 
+    def test_maximum_height(self):
+        # Prove P → P from a single hypothesis, with no previously translated
+        # subformulas to shorten the first traversal of P.
+        nodes = [["bot"]] + [["imp", i, 0] for i in range(510)] + [["imp", 510, 510]]
+        steps = [dict(rule=dict(op="hyp"), seq=dict(depth=0, hyps=[510], concl=510)),
+                 dict(rule=dict(op="impIntro", p=0, phi=510), seq=dict(depth=0, hyps=[], concl=511))]
+        doc = z.parse(json.dumps(dict(format=z.DAG_FORMAT, policy="zfOnly", statement=511,
+                                      nodes=nodes, steps=steps)))
+        z.check(doc)
+        for library in ([None, self.library] if self.library else [None]):
+            text, _ = zfc2mm.export(doc, "height", "zfOnly", library)
+            self.assertIs(statement(text), doc["statement"])
+            if MM:
+                self.verify(text, "height")
+
     def test_bad_library(self):
         path = self.folder / "modified"
         path.mkdir()

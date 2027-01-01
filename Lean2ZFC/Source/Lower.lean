@@ -168,7 +168,7 @@ private def rule (next : Recur) (c : Scope) (e : Expr) (goal : Option CoreProp)
   | n, _ =>
     -- Tactic-generated casesOn applications can have further proof arguments.
     if let .app f x := e then
-      if n.isNone || n.any proofRule || [``Bool.casesOn, ``Bool.rec, ``Bool.recOn,
+      if n.isNone || n.any proofRule || [``Fin.elim0, ``Bool.casesOn, ``Bool.rec, ``Bool.recOn,
         ``Nat.rec, ``Nat.recOn, ``Nat.recAux, ``Eq.ndrec, ``Eq.rec].contains (n.getD .anonymous) then
         return ← eliminate next c depth f x
     if let .const name [] := e.getAppFn then
@@ -176,9 +176,13 @@ private def rule (next : Recur) (c : Scope) (e : Expr) (goal : Option CoreProp)
       if args.any (fun x => x.consumeMData.getAppNumArgs ≥ 2) then
         if let some decl := (← get).source.definitions.find? (·.name == name) then
           if decl.levelParams.isEmpty && quantifiedEquality decl.type args.size then
-            let (ty, v) ← specialize name [] #[] depth
-            let d ← next {} v (← prop {} ty) (depth + 1)
-            return ← args.foldlM (fun h x => return CoreDeriv.forallElim h (← tm x)) d
+            -- Inlining may saturate a partial recursor or discard an argument.
+            -- Only specialize if every argument can stand alone as a data term.
+            let terms? ← try pure (some (← args.mapM tm)) catch _ => pure none
+            if let some terms := terms? then
+              let (ty, v) ← specialize name [] #[] depth
+              let d ← next {} v (← prop {} ty) (depth + 1)
+              return terms.foldl CoreDeriv.forallElim d
     next c (← delta e depth) goal (depth + 1)
 
 def readProof : Nat → Recur

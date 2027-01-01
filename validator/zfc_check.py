@@ -283,9 +283,19 @@ def _expand_dag(doc):
     return dict(format=FORMAT, policy=policy, statement=ref(statement), steps=steps)
 
 
+def _decimal(token):
+    """Match Lean's JsonNumber scale exactly, without rounding through float."""
+    mantissa, _, exponent = token.lower().partition("e")
+    shift = int(exponent or "0")
+    places = len(mantissa.partition(".")[2])
+    if shift < places or shift > 100_000:
+        raise Reject("expected an integer index")
+    return int(mantissa.replace(".", "")) * 10 ** (shift - places)
+
+
 def parse(text):
     try:
-        doc = json.loads(text, object_pairs_hook=_object)
+        doc = json.loads(text, object_pairs_hook=_object, parse_float=_decimal)
         if type(doc) is dict and doc.get("format") == DAG_FORMAT:
             return _expand_dag(doc)
         return doc
@@ -301,6 +311,8 @@ def _axiom(ax, depth, policy):
     if type(ax) is not dict or "name" not in ax:
         raise Reject("malformed axiom")
     name = ax["name"]
+    if type(name) is not str:
+        raise Reject("expected a string axiom name")
     if name == "separation":
         _, phi = _fields(ax, "name", "phi")
         if _fm(phi).bound > depth + 3 or free_in(1, phi):
@@ -402,7 +414,7 @@ def _tag(obj):
     return next(iter(obj.items()))
 
 
-def _prop(obj):
+def _unpack_prop(obj):
     if obj in ("top", "bot"):
         return obj
     tag, body = _tag(obj)
@@ -410,8 +422,30 @@ def _prop(obj):
         return tag, _idx(_fields(body, "i")[0])
     if tag in ("imp", "conj", "disj"):
         p, q = _fields(body, "p", "q")
-        return tag, _prop(p), _prop(q)
+        return tag, p, q
     raise Reject("expected a propositional formula")
+
+
+def _walk_prop(root, unpack, visit):
+    """Rebuild a formula bottom up. Translation can triple the input depth."""
+    todo, values = [(None, root)], []
+    while todo:
+        tag, obj = todo.pop()
+        if tag is not None:
+            right, left = values.pop(), values.pop()
+            values.append(visit((tag, left, right)))
+            continue
+        node = unpack(obj)
+        if isinstance(node, tuple) and len(node) == 3:
+            tag, left, right = node
+            todo.extend(((tag, None), (None, right), (None, left)))
+        else:
+            values.append(visit(node))
+    return values.pop()
+
+
+def _prop(obj):
+    return _walk_prop(obj, _unpack_prop, lambda p: p)
 
 
 def negative(p):
@@ -419,14 +453,30 @@ def negative(p):
     def negation(q):
         return "imp", q, "bot"
 
-    if p in ("top", "bot"):
-        return p
-    if p[0] == "atom":
-        return negation(negation(p))
-    a, b = negative(p[1]), negative(p[2])
-    if p[0] == "disj":
-        return negation(("conj", negation(a), negation(b)))
-    return p[0], a, b
+    def translate(node):
+        if node[0] == "atom":
+            return negation(negation(node))
+        if node[0] == "disj":
+            return negation(("conj", negation(node[1]), negation(node[2])))
+        return node
+
+    return _walk_prop(p, lambda node: node, translate)
+
+
+def _same_prop(p, q):
+    """Nested tuple comparison also consumes the interpreter's call stack."""
+    todo = [(p, q)]
+    while todo:
+        a, b = todo.pop()
+        if a is b:
+            continue
+        if isinstance(a, tuple) and len(a) == 3:
+            if not isinstance(b, tuple) or a[0] != b[0]:
+                return False
+            todo.extend(((a[1], b[1]), (a[2], b[2])))
+        elif a != b:
+            return False
+    return True
 
 
 def _natural_deduction(doc, logic, expect):
@@ -435,7 +485,7 @@ def _natural_deduction(doc, logic, expect):
     if declared not in LOGICS or theory != "none":
         raise Reject("invalid logic or set axioms in natural deduction")
     goal = _prop(statement)
-    if expect is not None and _prop(expect) != goal:
+    if expect is not None and not _same_prop(_prop(expect), goal):
         raise Reject("certificate proves a different statement than expected")
     steps = 0
     used = 0
@@ -458,7 +508,7 @@ def _natural_deduction(doc, logic, expect):
         if tag == "mp":
             f, x = _fields(body, "f", "x")
             fn = infer(f, ctx)
-            if fn[0] != "imp" or fn[1] != infer(x, ctx):
+            if fn[0] != "imp" or not _same_prop(fn[1], infer(x, ctx)):
                 raise Reject("implication premise mismatch")
             return fn[2]
         if tag == "pair":
@@ -478,8 +528,8 @@ def _natural_deduction(doc, logic, expect):
         if tag == "cases":
             x, l, r = _fields(body, "d", "l", "r")
             disj, left, right = (infer(a, ctx) for a in (x, l, r))
-            if (disj[0] != "disj" or left[0] != "imp" or left[1] != disj[1]
-                    or right != ("imp", disj[2], left[2])):
+            if (disj[0] != "disj" or left[0] != "imp" or not _same_prop(left[1], disj[1])
+                    or not _same_prop(right, ("imp", disj[2], left[2]))):
                 raise Reject("case branches mismatch")
             return left[2]
         if tag == "explosion":
@@ -495,7 +545,7 @@ def _natural_deduction(doc, logic, expect):
         raise Reject("unknown natural deduction rule")
 
     try:
-        if infer(proof, ()) != goal:
+        if not _same_prop(infer(proof, ()), goal):
             raise Reject("proof does not derive the statement")
     except RecursionError:
         raise Reject("proof nested too deeply") from None
@@ -521,9 +571,9 @@ def check(doc, policy=None, expect=None, *, logic=None, theory=None, source=None
             doc, "format", "logic", "theory", "source", "statement", "proof")
         if declared != "minimal":
             raise Reject("negative translation requires a minimal proof")
-        if source is not None and _prop(source) != _prop(original):
+        if source is not None and not _same_prop(_prop(source), _prop(original)):
             raise Reject("wrong original statement")
-        if negative(_prop(original)) != _prop(goal):
+        if not _same_prop(negative(_prop(original)), _prop(goal)):
             raise Reject("incorrect negative translation")
         target = dict(doc, format=ND_FORMAT)
         del target["source"]
@@ -567,6 +617,11 @@ def check(doc, policy=None, expect=None, *, logic=None, theory=None, source=None
 
 
 def main():
+    # Older CPython JSON decoders count nested objects against the Python
+    # recursion limit. A translated disjunction can add six JSON objects.
+    # Keep this fixed allowance local to the standalone command.
+    if sys.version_info < (3, 12) and sys.getrecursionlimit() < 4096:
+        sys.setrecursionlimit(4096)
     ap = argparse.ArgumentParser(description="Check a lean2zfc certificate.")
     ap.add_argument("cert")
     ap.add_argument("--logic", choices=LOGICS, help="upper bound on logical rules")
@@ -581,11 +636,11 @@ def main():
         with open(args.cert, encoding="utf-8") as fh:
             text = fh.read()
         source_text = None
-        if args.expect_source:
+        if args.expect_source is not None:
             with open(args.expect_source, encoding="utf-8") as fh:
                 source_text = fh.read()
         expect_text = None
-        if args.expect_statement:
+        if args.expect_statement is not None:
             with open(args.expect_statement, encoding="utf-8") as fh:
                 expect_text = fh.read()
     except (OSError, UnicodeDecodeError) as e:

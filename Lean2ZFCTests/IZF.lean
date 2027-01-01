@@ -15,6 +15,33 @@ private def growing : Frame Bool Unit where
   trans h k := fun e => k (h e)
   mem s _ _ := s = true
   persist h := h
+  eq _ := Eq
+  equiv _ := ⟨Eq.refl, Eq.symm, Eq.trans⟩
+  persistEq _ := id
+  memCongr _ _ := Iff.rfl
+
+/- Equality is undecided at the root and holds at the successor. This
+rules out the backwards persistence forced by rigid identity. -/
+private def merging : Frame Bool Bool where
+  next := growing.next
+  refl := growing.refl
+  trans := growing.trans
+  mem _ _ _ := False
+  persist _ := id
+  eq s x y := x = y ∨ s = true
+  equiv _ := ⟨fun _ => Or.inl rfl, fun h => h.imp Eq.symm id,
+    fun h k => h.elim (fun e => k.imp e.trans id) Or.inr⟩
+  persistEq h e := e.imp id h
+  memCongr _ _ := Iff.rfl
+
+theorem noDecidableEquality :
+    ¬ Derives .logic [] (.all (.all (.disj (.eq 1 0) (.neg (.eq 1 0))))) :=
+  fun h =>
+    let d := Derives.sound (t := .logic) (F := merging) (fun _ e => nomatch e) h false
+      (fun _ => false) (fun _ e => nomatch e)
+    Or.elim (d false id false false id true)
+      (fun e => e.elim Bool.false_ne_true Bool.false_ne_true)
+      (fun n => n true (fun _ => rfl) (Or.inr rfl))
 
 private theorem atRoot {p : Formula} (h : Derives .logic [] p) :
     Sat growing false (fun _ => ()) p :=
@@ -212,7 +239,7 @@ private def interchange : Except String Unit := do
 
 -- No classical choice or undeclared assumptions in the metatheory or examples.
 run_cmd do
-  for n in [``check_derives, ``check_sound, ``Derives.sound, ``noClassicalExistential,
+  for n in [``check_derives, ``check_sound, ``Derives.sound, ``noClassicalExistential, ``noDecidableEquality,
             ``noExcludedMiddle, ``noDoubleNegationElimination, ``doubleNegatedExcludedMiddle,
             ``decidableDoubleNegation, ``singleton_derivation, ``finiteInput_derivation,
             ``irreflexive_derivation, ``collectSingletons_derivation, ``outside_derivation] do

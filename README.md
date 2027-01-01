@@ -28,6 +28,15 @@ logic can derive `False` from a contradiction. Intuitionistic logic adds the rul
 that derives any proposition from `False`. Classical logic adds excluded middle.
 The compiler's first-order set encoding uses classical logic throughout.
 
+From the project root, build with Leap and create the output directory.
+
+```sh
+~/.local/bin/leap build --wfail
+mkdir -p artifacts
+```
+
+Save this example as `artifacts/LogicExample.lean`.
+
 ```lean
 import Lean2ZFC
 
@@ -42,6 +51,7 @@ theorem excluded (P : Prop) : P ∨ ¬P := Classical.em P
 ```
 
 ```sh
+~/.local/bin/leap lean artifacts/LogicExample.lean
 scripts/lean2zfc check artifacts/contra.json
 python3 validator/zfc_check.py artifacts/contra.json --logic minimal --theory none --expect-statement artifacts/contra.stmt.json
 ```
@@ -136,6 +146,9 @@ someone else. Without it the Python command checks the certificate's own claim.
 
 Use a certificate path ending in `.dag.json` for [shared formulas](docs/CERTIFICATE_SCHEMA.md#shared-formulas).
 Both checkers and both Metamath exporters accept this format.
+The writer checks [the same row limits](docs/CERTIFICATE_SCHEMA.md#shared-formulas)
+as the readers before opening either output. For larger formulas, omit
+`.dag` to request expanded JSON, which can be much larger.
 The original expanded JSON remains the default. Expected statements always
 use the original formula syntax.
 
@@ -253,7 +266,7 @@ details the contract.
 
 ## Relationship to Prior Work
 
-- **Lisa (2024 *Mechanized HOL Reasoning in Set Theory*; Mar 2026 *Are Dependent Types in Set Theory Feasible?*):** Develops types-as-sets, contextual lambda/value representations, ADTs, and top-level polymorphism in first-order set theory (2024), and extends this to dependent products, Tarski–Grothendieck universes, and proof-producing typechecking in Lisa's extended logic (2026; inductive types and recursive definitions are not discussed in the 2026 paper, which refers back to the 2024 HOL work). `lean2zfc` targets bare relational `ZF`/`ZFC` (zero Grothendieck universes), checks every output with a Lean-verified checker (with a global compiler-correctness proof as an optional later goal), and supports `Nat` and primitive recursion. `Fin` is planned.
+- **Lisa (2024 *Mechanized HOL Reasoning in Set Theory*; Mar 2026 *Are Dependent Types in Set Theory Feasible?*):** Develops types-as-sets, contextual lambda/value representations, ADTs, and top-level polymorphism in first-order set theory (2024), and extends this to dependent products, Tarski–Grothendieck universes, and proof-producing typechecking in Lisa's extended logic (2026; inductive types and recursive definitions are not discussed in the 2026 paper, which refers back to the 2024 HOL work). `lean2zfc` targets bare relational `ZF`/`ZFC` (zero Grothendieck universes), checks every output with a Lean-verified checker (with a global compiler-correctness proof as an optional later goal), and supports `Nat`, primitive recursion and closed `Fin` bounds.
 - **`con-leche` (2026):** Verifies an external Lean declaration checker in Lean via a uniform semantic model assuming `ZF⁻ + an ω-chain of Grothendieck universes`. `lean2zfc` instead produces per-theorem object-level derivations in plain `ZF`/`ZFC`.
 - **Carneiro (`hol2mm`, `MM0`, `ConZF`):** `hol2mm` translates OpenTheory/HOL proofs into `set.mm` ZFC; `ConZF` proves the consistency of first-order ZF from excluded middle as a hypothesis using two predicative universes without `Classical.choice`, `propext`, or `Quot.sound`—demonstrating why source axiom checklists alone cannot certify ZFC interpretability.
 - **Bresolin & Mamino ([*Reflections on Trusting Lean*](https://arxiv.org/abs/2610.30433), Oct 2026):** Shows that a sentence of second-order arithmetic is provable in ZFC plus infinitely many strongly inaccessible cardinals if and only if its translation is inhabited in Lean's type theory. This is a provability equivalence for arithmetic sentences only; it produces no per-theorem certificates and does not identify which theorems need only `ZF`/`ZFC`, which is what `lean2zfc` aims to do for its supported fragment.

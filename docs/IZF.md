@@ -165,15 +165,27 @@ takes $x$ followed by parameters and uses the same predicate on members of $x$.
 
 - `check_derives` turns success into a Lean proof of `Derives t [] goal`.
   This syntactic result needs no model assumption.
-- [`check_sound`](../Lean2ZFC/IZF/Sound.lean) proves validity at every world
-  and assignment of a constant-domain Kripke model of the chosen theory.
-  Membership persists, equality is identity, and implication and universal
-  quantification range over all accessible worlds. A disjunction or existential
-  must hold at the current world. The hypothesis `Models` requires every
-  instance allowed by `Theory.allows` to hold at every world and assignment.
+- [`check_sound`](../Lean2ZFC/IZF/Sound.lean) proves validity given a Kripke
+  model of the chosen theory, a world and an assignment. The worlds share a
+  domain of representatives. Each world has its own equivalence relation for
+  equality. Equality and membership persist, and membership respects equality
+  in each argument. The theorem `satCongr` extends this property to all formulas.
+  Implication and universal quantification range over all accessible worlds.
+  A disjunction or existential must hold at the current world. The hypothesis
+  `Models` requires every instance allowed by `Theory.allows` to hold at every
+  world and assignment.
   This includes WC-N exactly when the caller selects `.izfBrouwer`.
-  This result leaves existence of such a model, consistency, completeness and
-  independent review of the axiom encodings open.
+  Model existence, consistency and completeness remain open. In particular,
+  the unconditional guarantee for `izf with brouwer` is the checked derivation.
+
+The distinction between identity and equality matters here. With rigid identity,
+separate a singleton by a proposition P. If P holds later, Extensionality then
+identifies that subset with the singleton. Rigid identity would identify them
+already at the starting world, forcing P there too. In a classical metatheory
+this collapses the interpretation to ordinary truth at each world, where WC-N
+fails for the test of whether a sequence is constantly zero. Two representatives
+can now become equal later. The `noDecidableEquality` test uses a two-world
+frame with exactly that behavior to refute decidability of equality in pure logic.
 
 The [tests](../Lean2ZFCTests/IZF.lean) use a two-world model of **pure logic**
 with one object. Initially membership is empty. At the second world the object
@@ -234,7 +246,7 @@ depth limits yet. Use small local examples.
 
 To check the dependency boundary in a fresh directory, copy the unchanged
 `lean-toolchain`, `lakefile.toml` and `lake-manifest.json` there. Preserve the
-paths of `Lean2ZFC/Basic.lean`, `Lean2ZFC/IZF.lean`, `Lean2ZFC/IZF/` and
+paths of `Lean2ZFC/Basic.lean`, `Lean2ZFC/Output.lean`, `Lean2ZFC/IZF.lean`, `Lean2ZFC/IZF/` and
 `Lean2ZFCTests/IZF.lean`. Those are all the project sources needed for
 the following build.
 

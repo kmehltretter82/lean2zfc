@@ -60,6 +60,7 @@ private def certifyLogic (name : Name) (m : ND.Logic) (paths : Option (String ×
   | .ok _ => pure ()
   if let some (cert, stmt) := paths then
     let doc := ND.document m p d
+    Output.prepare [cert, stmt]
     IO.FS.writeFile cert (doc.compress ++ "\n")
     IO.FS.writeFile stmt ((toJson p).compress ++ "\n")
   logInfo m!"{name} accepted under {(toJson m).compress} without set axioms"
@@ -94,8 +95,7 @@ elab_rules : command
     if let some (cert, stmt) := paths then
       let .ok src := readStatement snap | throwError "cannot re-read source statement"
       let p := closeAllParams src.env [] [] src.conclusion
-      Cli.writeFile cert out.statement out.cert policy
-      IO.FS.writeFile stmt ((p.write "") ++ "\n")
+      Cli.writeFile cert out.statement out.cert policy (some (stmt, p))
     let label := if policy == .zfOnly then "zfOnly" else "zfc"
     logInfo m!"{name} accepted under {label}, steps={out.cert.size} formula_nodes={Cli.nodes out.cert} statement_nodes={out.statement.size} time_ms={ms}"
 
@@ -114,7 +114,7 @@ elab_rules : command
       | .ok proof => pure proof
     if let (some c, some t, some s) := (cert, stmt, src) then
       let paths := [c.getString, t.getString, s.getString]
-      unless paths.eraseDups.length == 3 do throwError "expected three distinct paths"
+      Output.prepare paths
       IO.FS.writeFile c.getString ((ND.Negative.document p result).compress ++ "\n")
       IO.FS.writeFile t.getString ((toJson (ND.negative p)).compress ++ "\n")
       IO.FS.writeFile s.getString ((toJson p).compress ++ "\n")

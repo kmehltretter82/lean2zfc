@@ -127,8 +127,9 @@ ZFC retain the first-order checker and the two Metamath exporters. The
 boundary tests exercise contradiction, explosion, excluded middle and Choice.
 
 The separate [IZF prototype](IZF.md) checks first-order intuitionistic proofs
-with or without set axioms. It includes a soundness proof for constant-domain
-Kripke semantics and four hand-written IZF proofs. An optional
+with or without set axioms. It includes a conditional soundness proof for
+Kripke semantics with persistent, world-dependent equality and four
+hand-written IZF proofs. An optional
 [`izf with brouwer`](IZF.md#izf-with-brouwer) target checks a fifth proof using
 weak continuity for numbers. Next, check set encodings of empty and unit
 types, then connect a small source language to the checker.

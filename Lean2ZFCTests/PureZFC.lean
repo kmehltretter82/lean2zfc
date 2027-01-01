@@ -1,9 +1,9 @@
-import Lean2ZFC.PureZFC.Json
+import Lean2ZFC.PureZFC.Dag
 
 /-!
 # Milestone 1 unit tests for `checkZFC`
 
-All tests are `#guard`s, so `leap build` fails if any expectation breaks.
+Test both kernel reduction and compiled evaluation.
 Covers the mandatory negative suite items 1–3 (escaped hypotheses, invalid schema side
 conditions, Choice under `.zfOnly`) plus structural rejections.
 -/
@@ -11,6 +11,23 @@ conditions, Choice under `.zfOnly`) plus structural rejections.
 namespace Lean2ZFC.PureZFC.Tests
 
 open Formula
+
+example : Formula.eq 0 1 = Formula.eq 0 1 := by decide
+example : Formula.mem 0 1 ≠ Formula.eq 0 1 := by decide +kernel
+
+private def reflCert : ZFCCert :=
+  #[⟨.eqRefl, ⟨1, [], .eq 0 0⟩⟩, ⟨.allIntro 0, ⟨0, [], .all (.eq 0 0)⟩⟩]
+
+example : checkZFC .zfOnly reflCert (.all (.eq 0 0)) = true := rfl
+#guard checkZFC .zfOnly reflCert (.all (.eq 0 0))
+
+-- Check transport limits separately from proof validity, without
+-- allocating the expanded tree. The shared subtrees double at each step.
+private def wide := Nat.repeat (fun p => Formula.imp p p) 21 .bot
+#guard (Dag.encode .zfOnly (.all wide) #[]).isOk
+#guard !(Dag.encode .zfOnly (.all (.all wide)) #[]).isOk
+#guard (Dag.encode .zfOnly (Nat.repeat Formula.all 511 .bot) #[]).isOk
+#guard !(Dag.encode .zfOnly (Nat.repeat Formula.all 512 .bot) #[]).isOk
 
 def diag? (p : ChoicePolicy) (cert : ZFCCert) (stmt : Formula) : Option CheckError :=
   match checkZFCDiag p cert stmt with

@@ -1,7 +1,7 @@
 import Lean2ZFC.IZF.Check
 
-/-! Soundness for constant-domain Kripke semantics. Membership persists along
-the accessibility relation. Equality is identity on the common domain.
+/-! Soundness for Kripke semantics with a common domain of representatives.
+Membership and equality persist, and membership respects equality at each world.
 The syntactic guarantee `check_derives` is independent of this interpretation. -/
 
 namespace Lean2ZFC.IZF
@@ -14,6 +14,11 @@ structure Frame (W : Type w) (M : Type u) where
   trans : ∀ {s t r}, next s t → next t r → next s r
   mem : W → M → M → Prop
   persist : ∀ {s t x y}, next s t → mem s x y → mem t x y
+  /-- Distinct representatives can become equal at a later world. -/
+  eq : W → M → M → Prop
+  equiv : ∀ s, Equivalence (eq s)
+  persistEq : ∀ {s t x y}, next s t → eq s x y → eq t x y
+  memCongr : ∀ {s x x' y y'}, eq s x x' → eq s y y' → (mem s x y ↔ mem s x' y')
 
 variable {W : Type w} {M : Type u}
 
@@ -25,7 +30,7 @@ def extend (x : M) (v : Nat → M) : Nat → M
 A disjunct or existential witness must already be available here. -/
 def Sat (F : Frame W M) : W → (Nat → M) → Formula → Prop
   | s, v, .mem i j => F.mem s (v i) (v j)
-  | _, v, .eq i j => v i = v j
+  | s, v, .eq i j => F.eq s (v i) (v j)
   | _, _, .bot => False
   | s, v, .imp p q => ∀ r, F.next s r → Sat F r v p → Sat F r v q
   | s, v, .conj p q => Sat F s v p ∧ Sat F s v q
@@ -43,7 +48,7 @@ variable {F : Frame W M} {s r : W} {v v' : Nat → M} {Γ : List Formula} {p : F
 
 theorem Sat.mono (h : F.next s r) : ∀ {p : Formula} {v}, Sat F s v p → Sat F r v p
   | .mem .., _, a => F.persist h a
-  | .eq .., _, a => a
+  | .eq .., _, a => F.persistEq h a
   | .bot, _, a => a
   | .imp .., _, a => fun z k => a z (F.trans h k)
   | .conj a b, _, d => ⟨mono h (p := a) d.1, mono h (p := b) d.2⟩
@@ -65,7 +70,7 @@ theorem satRen (F : Frame W M) :
     ∀ (p : Formula) (s : W) {f : Nat → Nat} {v v' : Nat → M}, (∀ i, v (f i) = v' i) →
       (Sat F s v (p.ren f) ↔ Sat F s v' p)
   | .mem i j, s, _, _, _, h => relCongr (F.mem s) (h i) (h j)
-  | .eq i j, _, _, _, _, h => relCongr Eq (h i) (h j)
+  | .eq i j, s, _, _, _, h => relCongr (F.eq s) (h i) (h j)
   | .bot, _, _, _, _, _ => Iff.rfl
   | .imp a b, _, _, _, _, h => forall_congr' fun z =>
       imp_congr Iff.rfl (imp_congr (satRen F a z h) (satRen F b z h))
@@ -94,11 +99,39 @@ private theorem Holds.shift (hs : Holds F s v Γ) (x : M) :
   fun _ h => (List.mem_map.mp h).elim fun a ha =>
     ha.2 ▸ (satShift a x).mpr (hs a ha.1)
 
+private theorem extendEq (h : ∀ i, F.eq s (v i) (v' i)) (x : M) :
+    ∀ i, F.eq s (extend x v i) (extend x v' i)
+  | 0 => (F.equiv s).refl x
+  | i+1 => h i
+
+/-- Substitutivity also holds inside implications and under binders, since
+equalities already established here continue to hold at every future world. -/
+theorem satCongr (F : Frame W M) :
+    ∀ (p : Formula) (s : W) {v v'}, (∀ i, F.eq s (v i) (v' i)) →
+      (Sat F s v p ↔ Sat F s v' p)
+  | .mem i j, _, _, _, h => F.memCongr (h i) (h j)
+  | .eq i j, s, _, _, h =>
+    let e := F.equiv s
+    ⟨fun a => e.trans (e.symm (h i)) (e.trans a (h j)),
+     fun a => e.trans (h i) (e.trans a (e.symm (h j)))⟩
+  | .bot, _, _, _, _ => Iff.rfl
+  | .imp a b, _, _, _, h => forall_congr' fun z =>
+      forall_congr' fun hz =>
+        imp_congr (satCongr F a z (fun i => F.persistEq hz (h i)))
+          (satCongr F b z (fun i => F.persistEq hz (h i)))
+  | .conj a b, s, _, _, h => and_congr (satCongr F a s h) (satCongr F b s h)
+  | .disj a b, s, _, _, h => or_congr (satCongr F a s h) (satCongr F b s h)
+  | .all a, _, _, _, h => forall_congr' fun z =>
+      forall_congr' fun hz => forall_congr' fun x =>
+        satCongr F a z (extendEq (F := F) (fun i => F.persistEq hz (h i)) x)
+  | .ex a, s, _, _, h => exists_congr fun x => satCongr F a s (extendEq (F := F) h x)
+
 variable {t : Theory}
 
 private theorem substitute (body : Formula) {i j : Nat}
-    (e : v i = v j) (h : Sat F s v (body.inst i)) : Sat F s v (body.inst j) :=
-  (satInst body j).mpr (e ▸ (satInst body i).mp h)
+    (e : F.eq s (v i) (v j)) (h : Sat F s v (body.inst i)) : Sat F s v (body.inst j) :=
+  (satInst body j).mpr ((satCongr F body s (v := extend (v i) v) (v' := extend (v j) v)
+    (fun | 0 => e | k+1 => (F.equiv s).refl (v k))).mp ((satInst body i).mp h))
 
 /-- Every derivation preserves satisfaction under all assignments. -/
 theorem Derives.sound (model : Models t F) :
@@ -121,7 +154,7 @@ theorem Derives.sound (model : Models t F) :
   | _, .ex body, .exI i a, s, v, hs => ⟨v i, (satInst body i).mp (sound model a s v hs)⟩
   | _, q, .exE a b, s, v, hs => Exists.elim (sound model a s v hs) fun x hx =>
       (satShift q x).mp (sound model b s _ ((hs.shift x).push hx))
-  | _, _, .eqRefl _, _, _, _ => rfl
+  | _, _, .eqRefl i, s, v, _ => (F.equiv s).refl (v i)
   | _, _, .eqSubst body a b, s, v, hs =>
       substitute body (sound model a s v hs) (sound model b s v hs)
   | _, q, .fresh a, s, v, hs => (satShift q (v 0)).mp (sound model a s _ (hs.shift (v 0)))

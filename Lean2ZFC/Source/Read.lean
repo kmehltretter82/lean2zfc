@@ -182,7 +182,7 @@ def readTm : Nat → Scope → Expr → Nat → Decode CoreTm
     | .const n us, _ =>
       -- A recursor returning a function may itself be applied.
       if ((n == ``Bool.rec || n == ``Nat.rec) && xs.size > 4) ||
-          (n == ``Empty.rec && xs.size > 2) then
+          ((n == ``Empty.rec || n == ``Fin.elim0) && xs.size > 2) then
         return .app (← read e.appFn!) (← read e.appArg!)
       let s ← get
       let key := n.toString

@@ -42,7 +42,7 @@ with
     | .bot => 0
     | .imp φ ψ => max φ.bound ψ.bound
     | .all φ => φ.bound - 1
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, DecidableEq
 
 instance : Hashable Formula := ⟨Formula.hashCode⟩
 
@@ -75,7 +75,10 @@ def decEq (φ ψ : Formula) : Decidable (φ = ψ) :=
       | .all .., .mem .. | .all .., .eq .. | .all .., .bot | .all .., .imp .. => isFalse nofun
     else isFalse fun e => h (congrArg hashCode e)
 
-instance : DecidableEq Formula := decEq
+/-- Keep structural comparison reducible in the kernel. Compiled code can
+use pointer and hash shortcuts since the decision procedures agree. -/
+@[csimp] theorem decEq_eq_fast : @instDecidableEqFormula = @decEq :=
+  funext fun _ => funext fun _ => Subsingleton.elim _ _
 
 /-- Apply an index renaming `f` to all *free* variables (binders are respected via `liftRen`). -/
 def ren : (Nat → Nat) → Formula → Formula

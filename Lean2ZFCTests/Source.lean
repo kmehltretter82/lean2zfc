@@ -155,4 +155,10 @@ private def reject (n : Name) (limits : Limits := {}) (budget : Option String :=
 #zfc_certify empty_fn_ext
 #zfc_certify zero_add
 
+theorem applyRefl (f : Bool → Nat) (x : Bool) : f x = f x := rfl
+theorem partialRec (n m : Nat) : n = n :=
+  applyRefl (Bool.rec (motive := fun _ => Nat) n m) false
+
+#zfc_certify partialRec
+
 end Lean2ZFC.Source.Tests

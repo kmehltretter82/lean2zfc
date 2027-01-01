@@ -71,7 +71,7 @@ theorem checkZFC_sound (policy : ChoicePolicy) (cert : ZFCCert) (stmt : Formula)
 ```
 where `theoryOf .zfOnly = PureZF` and `theoryOf .zfc = PureZFC`.
 
-> **Boundary Note on stored values:** `Formula` stores a hash, a size and a free-variable bound in every node, using Lean's computed fields. The logical type has only the five constructors of §1.1. Equality returns a proof of either answer. [Fast.lean](../Lean2ZFC/PureZFC/Fast.lean) proves the compiled versions of `wfAt`, `shift` and `inst` equal to the definitions in [Syntax.lean](../Lean2ZFC/PureZFC/Syntax.lean). Running the checker relies on Lean's implementation of computed fields, `@[csimp]` and pointer equality, as part of trusting compiled Lean code. `zfc_check.py` uses none of this.
+> **Boundary Note on stored values:** `Formula` stores a hash, a size and a free-variable bound in every node, using Lean's computed fields. The logical type has only the five constructors of §1.1. The kernel uses structural equality. A proved `@[csimp]` rule selects pointer and hash shortcuts for compiled equality. [Fast.lean](../Lean2ZFC/PureZFC/Fast.lean) proves the compiled versions of `wfAt`, `shift` and `inst` equal to the definitions in [Syntax.lean](../Lean2ZFC/PureZFC/Syntax.lean). Running the checker relies on Lean's implementation of computed fields, `@[csimp]` and pointer equality, as part of trusting compiled Lean code. `zfc_check.py` uses none of this.
 >
 > **Boundary Note on `zfc_check.py`:** `checkZFC_sound` verifies the pure Lean checker `checkZFC` only. It does not formally verify `zfc_check.py`, JSON parsing, or serialization; `zfc_check.py` is an independently reviewed and tested implementation of the frozen JSON certificate format.
 >
@@ -428,7 +428,7 @@ certificate together with evidence of acceptance for `Problem.statement`.
 | `get`, `replicate` | A vector of length n over A is a function graph on n. `ofFn` preserves the graph. Indexing requires i ∈ n. Replication constructs the constant graph and proves its value at i. |
 | `subtype` | Separate the elements satisfying the predicate. Erase the proof field and retain the element and its membership proof. |
 | `list`, `lengthOfFn` | A list is an ordered pair of length and vector. Bound the graphs by the powerset of ω × A. The first projection of the pair is unique. |
-| `quotient`, `quotSound` | Replacement collects the classes. For an arbitrary relation, two elements are equivalent when they agree on every invariant subset. Related inputs have the same class. |
+| `quotient`, `quotSound` | Replacement collects classes under the same equivalence closure used for soundness. For an arbitrary relation, two elements are equivalent when they agree on every invariant subset. Related inputs have the same class. |
 | `choice` | Tag the elements of each member of F by their source set. Disjoint-family Choice supplies a transversal. Untag to construct a selector graph with outputs in the union. Only ZFC permits this rule. |
 
 ### 6.1 Source boundary

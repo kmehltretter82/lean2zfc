@@ -25,6 +25,25 @@ theorem usePair (P Q : Prop) (h : (P → Q) ∧ P) : Q ∧ True :=
   ⟨h.left h.right, True.intro⟩
 theorem identity (b : Bool) : b = b := rfl
 
+theorem proj (P Q : Prop) : P ∧ Q → P := And.left
+theorem split (P Q : Prop) : P → Q → P ∧ Q := And.intro
+theorem partialPair (P Q : Prop) (h : P) : Q → P ∧ Q := And.intro h
+theorem forward (P Q : Prop) : (P ↔ Q) → P → Q := Iff.mp
+theorem equivalent (P Q : Prop) : (P → Q) → (Q → P) → (P ↔ Q) := Iff.intro
+theorem branches (P Q R : Prop) : P ∨ Q → (P → R) → (Q → R) → R := Or.elim
+theorem absurdFn (P : Prop) : False → P := False.elim
+
+#zfc_certify proj using minimal
+#zfc_certify split using minimal
+#zfc_certify partialPair using minimal
+#zfc_certify forward using minimal
+#zfc_certify equivalent using minimal
+#zfc_certify branches using minimal
+#zfc_certify absurdFn using intuitionistic
+/-- error: minimal logic forbids explosion -/
+#guard_msgs in
+#zfc_certify absurdFn using minimal
+
 #zfc_certify not_not_intro using minimal
 #zfc_certify and_comm using minimal
 #zfc_certify or_comm using minimal
