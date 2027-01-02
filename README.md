@@ -282,6 +282,7 @@ details the contract.
 ## Testing and layout
 
 ```sh
+python3 tests/test_axioms.py
 python3 tests/test_validator.py
 scripts/lean2zfc list
 scripts/lean2zfc emit myNot_myNot artifacts/not.cert.json artifacts/not.stmt.json
@@ -298,6 +299,9 @@ mkdir -p artifacts/dag
 python3 scripts/measure_sharing.py artifacts/dag/*.dag.json
 METAMATH=artifacts/mm/metamath SET_MM=artifacts/mm/set.mm ZFC_DAG=artifacts/dag python3 tests/test_metamath.py -v
 ```
+
+The axiom test evaluates the Python validator's axioms in small finite structures
+and needs only Python.
 
 The cross-check suite uses Leap and Python for negative cases, mutation testing,
 the closed set-theory lemmas, and both hand-written and named inputs. The
