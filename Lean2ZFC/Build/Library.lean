@@ -1,5 +1,5 @@
 import Lean2ZFC.Build.Extract
-import Lean2ZFC.ZF.Families
+import Lean2ZFC.ZF.Lists
 
 /-!
 # The extracted schema library (untrusted)

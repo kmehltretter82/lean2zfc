@@ -18,7 +18,7 @@ Run it with `scripts/lean2zfc ARGS…`:
     lean2zfc izf source check CERT.json SRC.json               translate the source claim, then replay
     lean2zfc list                          names of the built-in showcase theorems
     lean2zfc emit NAME OUT.json [STMT.json]  certify a showcase theorem and write its certificate
-    lean2zfc lemma NAME OUT.json           certificate of a set-theory library lemma
+    lean2zfc lemma (NAME OUT.json)…        certificates of set-theory library lemmas
     lean2zfc check CERT.json…              run the Lean checker on certificate files
     lean2zfc suite DIR                     write small certificates that must be accepted (ok-*)
                                            or rejected (bad-*), for testing other checkers
@@ -145,14 +145,17 @@ def run (args : List String) : IO UInt32 := do
       writeFile out o.statement o.cert (expected := expected)
       report name o.statement o.cert ms
       return 0
-  | ["lemma", name, out] =>
-    match Build.lemmaCert name with
-    | .error e => IO.eprintln (e.take 2000).toString; return 1
-    | .ok (stmt, cert) =>
-      unless checkZFC .zfOnly cert stmt do IO.eprintln "rejected"; return 1
-      writeFile out stmt cert
-      report name stmt cert 0
-      return 0
+  | "lemma" :: rest =>
+    if rest.isEmpty || rest.length % 2 != 0 then IO.eprintln "expected NAME OUT pairs"; return 2
+    for i in [0:rest.length:2] do
+      let name := rest[i]!
+      match Build.lemmaCert name with
+      | .error e => IO.eprintln (e.take 2000).toString; return 1
+      | .ok (stmt, cert) =>
+        unless checkZFC .zfOnly cert stmt do IO.eprintln "rejected"; return 1
+        writeFile rest[i+1]! stmt cert
+        report name stmt cert 0
+    return 0
   | ["lemmas"] => for n in Build.closedLemmas do IO.println n
                   return 0
   | "check" :: paths =>

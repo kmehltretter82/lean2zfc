@@ -8,3 +8,4 @@ import Lean2ZFCTests.Logic
 import Lean2ZFCTests.Minimal
 import Lean2ZFCTests.Negative
 import Lean2ZFCTests.Family
+import Lean2ZFCTests.Lists
