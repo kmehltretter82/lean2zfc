@@ -1,5 +1,6 @@
 import Lean2ZFCTests.PureZFC
 import Lean2ZFCTests.IZF
+import Lean2ZFCTests.IZFSource
 import Lean2ZFCTests.Core
 import Lean2ZFCTests.Compile
 import Lean2ZFCTests.Source

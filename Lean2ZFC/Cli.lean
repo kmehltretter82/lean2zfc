@@ -14,6 +14,8 @@ Run it with `scripts/lean2zfc ARGS…`:
     lean2zfc choice zfc OUT.json STMT.json   construct and check a bounded selector graph
     lean2zfc izf [with brouwer] emit NAME OUT.json STMT.json   write a checked IZF example
     lean2zfc izf [with brouwer] check CERT.json STMT.json      replay against a separate statement
+    lean2zfc izf source emit NAME OUT.json STMT.json SRC.json  compile a source theorem and check it
+    lean2zfc izf source check CERT.json SRC.json               translate the source claim, then replay
     lean2zfc list                          names of the built-in showcase theorems
     lean2zfc emit NAME OUT.json [STMT.json]  certify a showcase theorem and write its certificate
     lean2zfc lemma NAME OUT.json           certificate of a set-theory library lemma
