@@ -275,6 +275,7 @@ details the contract.
 
 ## Documentation
 
+- **[LeanZF design idea](docs/LEANZF.md)** — A proposed Lean 4 dialect with set-indexed types and independently checked ZF or ZFC proofs.
 - **[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)** — The v0 and natural-number specification covers `PureZFC` sequent-DAG calculus, `ZLeanCore` v0 syntax/typing/conversion rules, strengthened $\exists!$ relational invariants, `ChoicePolicy`, and Guarantee C snapshot contract.
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — Execution order, go / no-go test, staged milestones (1–7, with dependent features split across 6a–6d), v0 showcase theorems, and mandatory negative rejection suite.
 
